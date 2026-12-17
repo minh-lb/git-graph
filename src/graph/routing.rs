@@ -58,57 +58,6 @@ impl Cell {
             Self::Horizontal | Self::Crossing | Self::Turn { right: true, .. }
         )
     }
-
-    pub fn glyph(self, ascii: bool) -> char {
-        match self {
-            Self::Empty => ' ',
-            Self::Node { .. } => {
-                if ascii {
-                    '*'
-                } else {
-                    '●'
-                }
-            }
-            Self::Boundary(_) => {
-                if ascii {
-                    ':'
-                } else {
-                    '┆'
-                }
-            }
-            Self::Vertical => {
-                if ascii {
-                    '|'
-                } else {
-                    '│'
-                }
-            }
-            Self::Horizontal => {
-                if ascii {
-                    '-'
-                } else {
-                    '─'
-                }
-            }
-            Self::Crossing => {
-                if ascii {
-                    'x'
-                } else {
-                    '╳'
-                }
-            }
-            Self::Turn { .. } if ascii => '+',
-            Self::Turn { up, down, right } => match (up, down, right) {
-                (true, true, true) => '├',
-                (true, true, false) => '┤',
-                (true, false, true) => '└',
-                (true, false, false) => '┘',
-                (_, true, true) => '┌',
-                (_, true, false) => '┐',
-                _ => '─',
-            },
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,7 +79,7 @@ pub fn route(layout: &Layout) -> Result<Vec<Row>, Error> {
         remaining = remaining
             .checked_sub(cells.len().max(1))
             .ok_or(Error::ResourceLimit(
-                "Git graph exceeds its routing budget; try a smaller --limit",
+                "Git graph exceeds its routing budget; try a single branch",
             ))?;
         cells.shrink_to_fit();
         rows.push(Row { kind, cells });

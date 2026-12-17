@@ -1,0 +1,22 @@
+[package]
+name = "git-graph-desktop"
+version = "0.2.0"
+edition = "2024"
+publish = false
+description = "Read-only visual explorer for local Git repositories"
+
+[[bin]]
+name = "git-graph"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+git-graph = { path = ".." }
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

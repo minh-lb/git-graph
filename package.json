@@ -1,0 +1,15 @@
+{
+  "name": "git-graph-desktop",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "desktop": "tauri",
+    "test": "node --test tests/ui/model.test.mjs",
+    "test:browser": "node tests/ui/smoke.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
+    "playwright": "1.66.0"
+  }
+}

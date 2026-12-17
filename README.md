@@ -1,120 +1,69 @@
-# git-graph
+# Git Graph
 
-A read-only Rust CLI for exploring Git history in a terminal. Use the interactive graph to browse branches and commits, or plain output for scripts and pipes.
+A read-only desktop app for exploring local Git repositories on **macOS and Ubuntu**. See commit ancestry, branch and tag labels, changed files and diffs in one window. Git Graph opens from the desktop launcher; there is no command-line interface.
 
-**Version:** 0.1.0 acceptance candidate. [Acceptance report](docs/release-acceptance.md) · [Compatibility](docs/compatibility.md)
+## Install
 
-## Installation
+Install **Git 2.43+** first. The app reads local repositories using Git on your machine.
 
-Build from this repository with **Git 2.43+** and **Rust 1.85+**. Native CI has tested Ubuntu 22.04 and macOS 15 on x86-64 and ARM64; macOS 13 and 14 were not tested natively.
+- **Ubuntu:** Open a DEB built for your architecture with the software installer, or run `sudo apt install ./<downloaded-package>.deb`. Then find **Git Graph** in Applications. Ubuntu 22.04 may require a newer Git from the [Git Maintainers PPA](https://git-scm.com/install/linux).
+- **macOS:** Open a DMG for Apple Silicon or Intel, drag **Git Graph** to Applications and open it from Finder. Install Git with [Xcode Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools) or Homebrew if the system Git is too old. The app detects the standard Homebrew locations even when launched from Finder.
 
-### Ubuntu
+There is no public installer release yet. Release distribution on macOS requires signing and notarization; local builds are for development. To make a package now, build from source below.
 
+## Use
+
+1. Click **Open repository…** and choose a local Git folder.
+2. Pick **All references**, **Current HEAD**, or a branch in the sidebar. Tags jump to their target if it is in the loaded history.
+3. Click a commit to see its parents, message and changed files. Click a file to see its diff. Merge diffs compare with the first parent.
+4. Search by hash, message, author or ref. Use **Filters** for author/date. Matches are highlighted without hiding graph rows. Click **Reload** after changes to the repository.
+
+The app reads up to 500 commits per view. It does not modify repositories, access remotes, or send telemetry. Partial/promisor repositories are not supported.
+
+## Build from source
+
+Install current stable [Rust](https://rustup.rs/), Node.js 22 or newer and the [Tauri desktop prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+**Ubuntu**
 ```sh
 sudo apt update
-sudo apt install build-essential curl git
-git --version
+sudo apt install build-essential git libwebkit2gtk-4.1-dev libgtk-3-dev \
+  libxdo-dev libayatana-appindicator3-dev librsvg2-dev
 ```
 
-If Git is older than 2.43, use the Git Maintainers PPA from [Git’s Ubuntu instructions](https://git-scm.com/install/linux):
-
-```sh
-sudo apt install software-properties-common
-sudo add-apt-repository ppa:git-core/ppa
-sudo apt update
-sudo apt install git
-git --version
-```
-
-### macOS
-
-Install the [Xcode Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools) if needed:
-
+**macOS**
 ```sh
 xcode-select --install
-git --version
 ```
 
-If Apple’s Git is older than 2.43 and you use Homebrew, run `brew install git` and check `command -v git` and `git --version` in a new terminal.
-
-### Build and run on either platform
-
-Install the stable toolchain through [rustup](https://rustup.rs/) if `rustc --version` reports a version below 1.85 or Rust is not installed. Open a new terminal after installation.
-
+**Either platform**
 ```sh
 git clone https://github.com/minh-lb/git-graph.git
 cd git-graph
-cargo build --locked --release
-./target/release/git-graph --version
-./target/release/git-graph --path "/path/to/your/git-repo"
+npm ci --ignore-scripts
+npm run desktop -- dev
 ```
 
-For a user-local installation without changing your `PATH`:
+Build an installer on the target OS:
 
 ```sh
-cargo install --path . --locked --root "$HOME/.local/opt/minh-git-graph"
-"$HOME/.local/opt/minh-git-graph/bin/git-graph" --path "/path/to/your/git-repo"
+# Ubuntu
+npm run desktop -- build --ci --bundles deb -- --locked
+# macOS
+npm run desktop -- build --ci --bundles dmg -- --locked
 ```
 
-Use the explicit binary path. `brew install git-graph` and `cargo install git-graph` install programs from other projects. See [install, uninstall and archive verification](docs/install.md).
+Installers are written to `src-tauri/target/release/bundle/`.
 
-## Use the graph
-
-The history table separates lanes, commit messages, and metadata. Wider terminals also show a selected-commit inspector. Use a terminal of at least **60×15** cells.
-
-| Key | Action |
-| --- | --- |
-| `↑` / `↓` or `j` / `k` | Select a commit |
-| `←` / `→` | Pan the graph |
-| `Enter` | Open commit details |
-| `d`, then `Enter` | Show changed files and open the selected file diff |
-| `b` | Switch scope or branch |
-| `/`, then `n` / `N` | Search, then move to the next or previous match |
-| `f` | Filter by author and date |
-| `r` / `?` / `q` | Reload / help / go back or quit |
+## Verify
 
 ```sh
-# See all refs
-./target/release/git-graph --all --path "/path/to/your/git-repo"
-
-# Save up to 100 commits from the selected branch as plain text
-./target/release/git-graph --branch main --limit 100 --plain --ascii --no-color \
-  --path "/path/to/your/git-repo" > history.txt
-```
-
-## Video guide
-
-[![Watch the git-graph tutorial](docs/demo/git-graph-ui.png)](docs/demo/git-graph-guide.mp4?raw=true)
-
-[Watch or download the MP4](docs/demo/git-graph-guide.mp4?raw=true). The video shows installation on Ubuntu and macOS, then uses the real CLI to inspect a merge, open a file diff, search commits and switch branches.
-
-[Terminal recording](docs/demo/acceptance-ui.cast) · [UI reference: VS Code Git Graph](https://github.com/mhutchie/vscode-git-graph)
-
-## Documentation
-
-| Document | Purpose |
-| --- | --- |
-| [Requirements (SRS)](docs/requirements.md) | Product behavior and acceptance criteria |
-| [Architecture](docs/design.md) | System design and technical decisions |
-| [Technical specification](docs/technical-spec.md) | Git protocols, domain contracts, graph routing, state and safety |
-| [TUI specification](docs/tui-spec.md) | Layout, views, keybindings and interaction rules |
-| [Test plan](docs/test-plan.md) | Test cases, traceability and evidence |
-| [Implementation plan](docs/implementation-plan.md) | Tasks, dependencies, milestones and definition of done |
-| [Compatibility baseline](docs/compatibility.md) | Rust, Git, runner and dependency evidence |
-| [Release plan](docs/release-plan.md) | Target matrix, packaging and release gates |
-
-Start with the requirements and architecture, then use the specifications and test plan for implementation details.
-
-## Scope
-
-MVP does not mutate Git repositories, fetch remote data or require a network service. Partial/promisor repositories are unsupported. Automatic refresh, Git write commands and public package distribution are deferred.
-
-## Development
-
-```sh
-cargo fmt --all -- --check
-cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
-cargo build --locked --release
-python3 tests/pty/terminal.py ./target/release/git-graph
+npm test
+npx playwright install chromium --only-shell
+npm run test:browser
 ```
+
+The Rust suite runs real Git repositories. The browser suite tests the desktop UI against a synthetic IPC fixture; it is not a native installer test. The packaging workflow builds DEB and DMG for both x86-64 and ARM64.
+
+[Desktop design](docs/superpowers/specs/2026-12-17-desktop-design.md) · [UI reference](https://github.com/mhutchie/vscode-git-graph)

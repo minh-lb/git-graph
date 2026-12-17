@@ -32,10 +32,6 @@ impl Cancellation {
         self.0.store(true, Ordering::Relaxed);
     }
 
-    pub(crate) fn signal_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.0)
-    }
-
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
@@ -101,6 +97,18 @@ pub struct GitRunner {
 }
 
 impl GitRunner {
+    /// Finder does not inherit a login shell's Homebrew PATH.
+    pub fn resolve_desktop() -> Result<Self, Error> {
+        #[cfg(target_os = "macos")]
+        for path in ["/opt/homebrew/bin/git", "/usr/local/bin/git"] {
+            let executable = PathBuf::from(path);
+            if executable.is_file() && access(&executable, Access::EXEC_OK).is_ok() {
+                return Ok(Self { executable });
+            }
+        }
+        Self::resolve()
+    }
+
     pub fn resolve() -> Result<Self, Error> {
         let cwd = std::env::current_dir()?;
         let path = std::env::var_os("PATH").ok_or(Error::GitMissing)?;
