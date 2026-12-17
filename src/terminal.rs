@@ -1,5 +1,6 @@
 use std::{
     io::{self, Stdout},
+    path::PathBuf,
     time::Duration,
 };
 
@@ -18,14 +19,18 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::Line,
-    widgets::Paragraph,
+    widgets::{Paragraph, Wrap},
 };
 
 use crate::{
     cli::DisplayOptions,
-    domain::{BoundaryReason, Head, History, Scope},
+    detail::{self, DetailCache},
+    domain::{BoundaryReason, Head, History, ObjectId, Scope},
     error::Error,
-    git::process::Cancellation,
+    git::{
+        detail::message,
+        process::{Cancellation, GitRunner},
+    },
     graph::RowKind,
     plain::{Labels, safe_line, write_row},
     snapshot::Snapshot,
@@ -92,6 +97,8 @@ enum Action {
     Interrupt,
     Redraw,
     Reload,
+    Open,
+    Back,
     Vertical(isize),
     Horizontal(i16),
     Page(isize),
@@ -106,6 +113,8 @@ fn translate(event: Event) -> Option<Action> {
             }
             KeyCode::Char('q') if key.modifiers.is_empty() => Some(Action::Quit),
             KeyCode::Char('r') if key.modifiers.is_empty() => Some(Action::Reload),
+            KeyCode::Enter => Some(Action::Open),
+            KeyCode::Esc => Some(Action::Back),
             KeyCode::Up | KeyCode::Char('k') => Some(Action::Vertical(-1)),
             KeyCode::Down | KeyCode::Char('j') => Some(Action::Vertical(1)),
             KeyCode::Home => Some(Action::Vertical(isize::MIN)),
@@ -129,6 +138,23 @@ fn translate(event: Event) -> Option<Action> {
     }
 }
 
+enum Query {
+    History(Scope),
+    Detail(PathBuf, ObjectId),
+}
+
+enum Loaded {
+    History(Box<Snapshot>),
+    Detail(ObjectId, String),
+}
+
+struct DetailView {
+    index: usize,
+    message: Option<String>,
+    error: Option<String>,
+    scroll: u16,
+}
+
 pub(crate) fn run(
     scope: Scope,
     display: DisplayOptions,
@@ -138,10 +164,21 @@ pub(crate) fn run(
     let _guard = Guard::setup(apply).map_err(Error::Terminal)?;
     let mut terminal =
         Terminal::new(CrosstermBackend::new(io::stdout())).map_err(Error::Terminal)?;
-    let mut worker = Worker::new(load)?;
-    let mut generation = worker.request(scope.clone());
+    let mut worker = Worker::new(move |query, cancel| match query {
+        Query::History(scope) => {
+            load(scope, cancel).map(|snapshot| Loaded::History(Box::new(snapshot)))
+        }
+        Query::Detail(path, id) => {
+            let runner = GitRunner::resolve()?;
+            message(&runner, &path, &id, cancel).map(|text| Loaded::Detail(id, text))
+        }
+    })?;
+    let mut generation = worker.request(Query::History(scope.clone()));
+    let mut loading_history = true;
     let mut screen = Screen {
         snapshot: None,
+        detail: None,
+        cache: DetailCache::default(),
         labels: None,
         header: String::new(),
         status: "Loading history…".into(),
@@ -162,12 +199,32 @@ pub(crate) fn run(
         if let Some((loaded_generation, result)) = worker.take() {
             if loaded_generation == generation {
                 match result {
-                    Ok(snapshot) => {
-                        screen.set(snapshot);
+                    Ok(Loaded::History(snapshot)) => {
+                        screen.set(*snapshot);
                         screen.status.clear();
                         last_error = None;
+                        loading_history = false;
+                    }
+                    Ok(Loaded::Detail(id, body)) => {
+                        if let Some(detail) = &mut screen.detail {
+                            let history = &screen
+                                .snapshot
+                                .as_ref()
+                                .expect("detail requires history")
+                                .history;
+                            if history.commits[detail.index].id == id {
+                                screen.cache.insert(id, body.clone());
+                                detail.message = Some(body);
+                            }
+                        }
+                    }
+                    Err(error) if screen.detail.is_some() => {
+                        if let Some(detail) = &mut screen.detail {
+                            detail.error = Some(safe_line(&error.to_string(), 240));
+                        }
                     }
                     Err(error) => {
+                        loading_history = false;
                         let hint = if screen.snapshot.is_some() {
                             "Refresh failed; showing previous history"
                         } else {
@@ -187,6 +244,29 @@ pub(crate) fn run(
         }
         if event::poll(Duration::from_millis(50)).map_err(Error::Terminal)? {
             let action = translate(event::read().map_err(Error::Terminal)?);
+            if screen.detail.is_some() {
+                match action {
+                    Some(Action::Quit | Action::Back) => {
+                        generation = worker.cancel();
+                        screen.detail = None;
+                    }
+                    Some(Action::Interrupt) => return Err(Error::Cancelled),
+                    Some(Action::Reload)
+                        if screen.detail.as_ref().is_some_and(|d| d.error.is_some()) =>
+                    {
+                        if let Some(query) = screen.open_detail() {
+                            generation = worker.request(query);
+                        }
+                    }
+                    Some(Action::Vertical(delta)) => screen.scroll_detail(delta),
+                    Some(Action::Page(direction)) => {
+                        screen.scroll_detail(direction * screen.body_height as isize)
+                    }
+                    _ => {}
+                }
+                redraw |= action.is_some();
+                continue;
+            }
             match action {
                 Some(Action::Quit) if screen.snapshot.is_none() => {
                     return last_error.map_or(Ok(()), Err);
@@ -195,12 +275,19 @@ pub(crate) fn run(
                 Some(Action::Interrupt) => return Err(Error::Cancelled),
                 Some(Action::Redraw) => redraw = true,
                 Some(Action::Reload) => {
-                    generation = worker.request(scope.clone());
+                    generation = worker.request(Query::History(scope.clone()));
+                    loading_history = true;
                     screen.status = if screen.snapshot.is_some() {
                         "Refreshing… showing previous history".into()
                     } else {
                         "Loading history…".into()
                     };
+                    redraw = true;
+                }
+                Some(Action::Open) if !loading_history && screen.body_height > 0 => {
+                    if let Some(query) = screen.open_detail() {
+                        generation = worker.request(query);
+                    }
                     redraw = true;
                 }
                 Some(action) if screen.body_height > 0 => {
@@ -249,6 +336,8 @@ fn header(history: &History, repository: &std::path::Path) -> String {
 
 struct Screen {
     snapshot: Option<Snapshot>,
+    detail: Option<DetailView>,
+    cache: DetailCache,
     labels: Option<Labels>,
     header: String,
     status: String,
@@ -270,9 +359,32 @@ impl Screen {
             view.select_commit(*index);
         }
         self.view = view;
+        self.cache = DetailCache::default();
         self.header = header(&snapshot.history, &snapshot.repository);
         self.labels = Some(Labels::new(&snapshot.history));
         self.snapshot = Some(snapshot);
+    }
+
+    fn open_detail(&mut self) -> Option<Query> {
+        let snapshot = self.snapshot.as_ref()?;
+        let index = self.view.selected()?;
+        let id = &snapshot.history.commits[index].id;
+        let message = self.cache.get(id);
+        let pending = message.is_none();
+        self.detail = Some(DetailView {
+            index,
+            message,
+            error: None,
+            scroll: 0,
+        });
+        pending.then(|| Query::Detail(snapshot.repository.clone(), id.clone()))
+    }
+
+    fn scroll_detail(&mut self, delta: isize) {
+        if let Some(detail) = &mut self.detail {
+            detail.scroll = u16::try_from((detail.scroll as usize).saturating_add_signed(delta))
+                .unwrap_or(u16::MAX);
+        }
     }
 
     fn apply(&mut self, action: Action) {
@@ -305,9 +417,32 @@ impl Screen {
                 Constraint::Length(1),
             ]).areas(area);
             self.body_height = body.height;
+            if let (Some(detail), Some(snapshot)) = (&mut self.detail, &self.snapshot) {
+                frame.render_widget(Paragraph::new("Commit details"), header);
+                frame.render_widget(Paragraph::new("Esc/q: graph · ↑↓: scroll · r: retry"), footer);
+                let text = detail::text(&snapshot.history, detail.index, detail.message.as_deref());
+                let paragraph = Paragraph::new(text).wrap(Wrap { trim: false });
+                let max_scroll = paragraph.line_count(body.width).saturating_sub(usize::from(body.height));
+                detail.scroll = detail.scroll.min(u16::try_from(max_scroll).unwrap_or(u16::MAX));
+                frame.render_widget(paragraph.scroll((detail.scroll, 0)), body);
+                if let Some(error) = &detail.error {
+                    frame.render_widget(Paragraph::new(format!("Detail failed: {error}")), status);
+                } else if detail.message.is_none() {
+                    frame.render_widget(Paragraph::new("Loading message…"), status);
+                }
+                return;
+            }
+            let (body, preview) = if area.width >= 100 && area.height >= 24 {
+                let [graph, preview] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(30)]).areas(body);
+                (graph, preview)
+            } else {
+                let [graph, preview] = Layout::vertical([Constraint::Fill(1), Constraint::Length(3)]).areas(body);
+                (graph, preview)
+            };
+            self.body_height = body.height;
             self.view.resize(usize::from(body.height));
             frame.render_widget(Paragraph::new(self.header.as_str()), header);
-            frame.render_widget(Paragraph::new("q: quit · r: reload · ↑↓: select · PgUp/PgDn · ←→: scroll"), footer);
+            frame.render_widget(Paragraph::new("q: quit · r: reload · ↑↓: select · Enter: detail · ←→: pan"), footer);
             if self.snapshot.is_some() {
                 frame.render_widget(Paragraph::new(self.status.as_str()), status);
             }
@@ -317,6 +452,16 @@ impl Screen {
             };
             if snapshot.rows.is_empty() {
                 frame.render_widget(Paragraph::new("No commits in this scope."), body);
+            }
+            if let Some(index) = self.view.selected() {
+                let commit = &snapshot.history.commits[index];
+                let summary = format!("{}
+{} · {}",
+                    safe_line(&commit.subject, 200),
+                    safe_line(&commit.author, 100),
+                    commit.authored_at.format("%Y-%m-%d"),
+                );
+                frame.render_widget(Paragraph::new(summary).wrap(Wrap { trim: false }), preview);
             }
             let mut lines = Vec::new();
             for row in snapshot.rows.iter().skip(self.view.top()).take(usize::from(body.height)) {

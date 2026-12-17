@@ -4,45 +4,45 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use crate::{domain::Scope, error::Error, git::process::Cancellation};
+use crate::{error::Error, git::process::Cancellation};
 
-struct Request {
+struct Request<Q> {
     generation: u64,
-    scope: Scope,
+    query: Q,
     cancellation: Cancellation,
 }
 
 type ResultSlot<T> = Option<(u64, Result<T, Error>)>;
 
-struct State<T> {
+struct State<Q, T> {
     generation: u64,
     cancel: Cancellation,
-    next: Option<Request>,
+    next: Option<Request<Q>>,
     result: ResultSlot<T>,
     stopped: bool,
 }
 
-struct Shared<T> {
-    state: Mutex<State<T>>,
+struct Shared<Q, T> {
+    state: Mutex<State<Q, T>>,
     wake: Condvar,
 }
 
-impl<T> Shared<T> {
-    fn state(&self) -> MutexGuard<'_, State<T>> {
+impl<Q, T> Shared<Q, T> {
+    fn state(&self) -> MutexGuard<'_, State<Q, T>> {
         self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
-pub(crate) struct Worker<T> {
-    shared: Arc<Shared<T>>,
+pub(crate) struct Worker<Q, T> {
+    shared: Arc<Shared<Q, T>>,
     thread: Option<JoinHandle<()>>,
 }
 
-impl<T: Send + 'static> Worker<T> {
+impl<Q: Send + 'static, T: Send + 'static> Worker<Q, T> {
     pub(crate) fn new(
-        load: impl Fn(Scope, &Cancellation) -> Result<T, Error> + Send + 'static,
+        load: impl Fn(Q, &Cancellation) -> Result<T, Error> + Send + 'static,
     ) -> io::Result<Self> {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
@@ -69,7 +69,7 @@ impl<T: Send + 'static> Worker<T> {
                         }
                         guard.next.take().expect("worker woke with a request")
                     };
-                    let result = load(request.scope, &request.cancellation);
+                    let result = load(request.query, &request.cancellation);
                     let mut guard = state.state();
                     if !guard.stopped
                         && request.generation == guard.generation
@@ -85,18 +85,27 @@ impl<T: Send + 'static> Worker<T> {
         })
     }
 
-    pub(crate) fn request(&mut self, scope: Scope) -> u64 {
+    pub(crate) fn request(&mut self, query: Q) -> u64 {
         let mut state = self.shared.state();
         state.cancel.cancel();
         state.generation += 1;
         state.cancel = Cancellation::default();
         state.next = Some(Request {
             generation: state.generation,
-            scope,
+            query,
             cancellation: state.cancel.clone(),
         });
         state.result = None;
         self.shared.wake.notify_one();
+        state.generation
+    }
+
+    pub(crate) fn cancel(&mut self) -> u64 {
+        let mut state = self.shared.state();
+        state.generation += 1;
+        state.cancel.cancel();
+        state.next = None;
+        state.result = None;
         state.generation
     }
 
@@ -105,7 +114,7 @@ impl<T: Send + 'static> Worker<T> {
     }
 }
 
-impl<T> Drop for Worker<T> {
+impl<Q, T> Drop for Worker<Q, T> {
     fn drop(&mut self) {
         {
             let mut state = self.shared.state();

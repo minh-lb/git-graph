@@ -184,3 +184,45 @@ fn distinguishes_unborn_history_and_shallow_boundary_without_inventing_parent() 
     assert_eq!(snapshot.boundaries[0].reason, BoundaryReason::Shallow);
     assert_eq!(snapshot.boundaries[0].target, None);
 }
+
+#[test]
+fn detail_reads_full_multiline_message_from_exact_object_in_both_formats() {
+    use git_graph::git::detail::message;
+    for format in ["sha1", "sha256"] {
+        let repo = tempfile::tempdir().unwrap();
+        let cwd = repo.path();
+        git(
+            cwd,
+            &[
+                "init",
+                "-q",
+                "-b",
+                "main",
+                &format!("--object-format={format}"),
+            ],
+        );
+        git(
+            cwd,
+            &[
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "Tiêu đề",
+                "-m",
+                "Dòng thứ nhất\nDòng thứ hai",
+            ],
+        );
+        let loaded = history(cwd, Scope::Head, 5).unwrap();
+        let id = &loaded.commits[0].id;
+        git(cwd, &["commit", "-q", "--allow-empty", "-m", "New HEAD"]);
+        let body = message(
+            &GitRunner::resolve().unwrap(),
+            cwd,
+            id,
+            &Cancellation::default(),
+        )
+        .unwrap();
+        assert_eq!(body, "Tiêu đề\n\nDòng thứ nhất\nDòng thứ hai\n");
+    }
+}

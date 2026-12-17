@@ -1,4 +1,5 @@
 pub mod cli;
+mod detail;
 pub mod domain;
 pub mod error;
 pub mod git;
