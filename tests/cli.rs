@@ -175,3 +175,24 @@ fn a_closed_output_consumer_exits_successfully() {
     assert!(output.status.success(), "{:?}", output.stderr);
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn all_scope_reports_limit_even_if_omitted_commits_are_disconnected() {
+    let (repo, _) = fixture();
+    let path = repo.path();
+    let first_root = git(path, &["rev-parse", "HEAD^"]);
+    git(path, &["update-ref", "refs/heads/main", &first_root]);
+    git(path, &["tag", "-d", "sample"]);
+    let tree = git(path, &["rev-parse", "HEAD^{tree}"]);
+    let other_root = git(path, &["commit-tree", &tree, "-m", "Disconnected"]);
+    git(path, &["update-ref", "refs/heads/other", &other_root]);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_git-graph"))
+        .args(["--plain", "--all", "--limit", "1", "--path"])
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert!(out.contains("history limit"), "{out}");
+}

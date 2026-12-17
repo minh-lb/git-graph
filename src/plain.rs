@@ -14,7 +14,8 @@ pub fn write_graph(
     display: DisplayOptions,
 ) -> io::Result<()> {
     if rows.is_empty() {
-        return writeln!(out, "No commits in this scope.");
+        writeln!(out, "No commits in this scope.")?;
+        return out.flush();
     }
 
     let lengths = prefix_lengths(history);
@@ -70,6 +71,14 @@ pub fn write_graph(
             RowKind::Connector => {}
         }
         writeln!(out)?;
+    }
+    if history.truncated
+        && !layout
+            .ends
+            .iter()
+            .any(|end| end.reason == BoundaryReason::Limit)
+    {
+        writeln!(out, "[history limit: more commits omitted]")?;
     }
     out.flush()
 }
