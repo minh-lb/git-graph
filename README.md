@@ -2,7 +2,7 @@
 
 A native Rust command-line Git history explorer for macOS and Ubuntu. Interactive terminal graph, commit details, file diffs, branch navigation, search and filters. Read-only and offline.
 
-**Status:** Design phase. The commands below are intended interfaces, not implemented functionality.
+**Status:** Foundation in progress. `--help` and `--version` work; the history commands below are planned interfaces.
 
 ```sh
 git-graph
@@ -28,3 +28,16 @@ Start with requirements and architecture, then the detailed specifications. Impl
 ## Scope
 
 MVP does not mutate Git repositories, fetch remote data or require a network service. Partial/promisor repositories are unsupported. Automatic refresh, Git write commands and public package distribution are deferred.
+
+## Development
+
+Install stable Rust via rustup with `rustfmt` and `clippy`. This initial package uses Rust 2024 (Rust 1.85 or newer); the complete application compatibility baseline is tracked in F-02.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
+cargo build --locked --release
+cargo run --locked -- --help
+cargo run --locked -- --version
+```
