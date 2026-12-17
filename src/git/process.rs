@@ -32,6 +32,10 @@ impl Cancellation {
         self.0.store(true, Ordering::Relaxed);
     }
 
+    pub(crate) fn signal_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.0)
+    }
+
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }

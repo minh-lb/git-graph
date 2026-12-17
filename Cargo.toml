@@ -8,6 +8,9 @@ publish = false
 
 [dependencies]
 chrono = "=0.4.41"
+crossterm = "=0.28.1"
+ratatui = "=0.29.0"
+signal-hook = "=0.3.18"
 clap = { version = "=4.5.40", features = ["derive"] }
 thiserror = "=2.0.12"
 rustix = { version = "=0.38.44", features = ["fs", "process"] }
