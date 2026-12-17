@@ -913,9 +913,10 @@ fn checked_out(runner: &GitRunner, path: &Path) -> Result<BTreeSet<String>, Erro
             bare = true;
         } else if field == b"detached" || field.starts_with(b"prunable") {
             unsafe_worktree = true;
-        } else if field.is_empty()
-            && let Some(path) = directory.take()
-        {
+        } else if field.is_empty() {
+            let Some(path) = directory.take() else {
+                continue;
+            };
             // Native branch deletion also protects the original branch of a
             // detached worktree mid-rebase/bisect. Refuse any detached or
             // uninspectable non-bare worktree rather than guessing its state.
