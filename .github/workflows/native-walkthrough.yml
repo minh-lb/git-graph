@@ -1,0 +1,55 @@
+name: Native workflow acceptance
+
+on:
+  pull_request:
+    paths:
+      - 'ui/**'
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'scripts/demo-linux*'
+      - '.github/workflows/native-walkthrough.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docs/superpowers/plans/2026-12-17-git-workflow-upgrades.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-walkthrough-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-walkthrough:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Tauri and capture dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev webkit2gtk-driver xvfb xauth xdotool ffmpeg fonts-dejavu-core dbus-x11
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable install tauri-driver --locked
+      - run: cargo +stable build --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+      - name: Exercise and record the actual app against disposable repositories
+        run: |
+          dbus-run-session -- bash scripts/demo-linux.sh src-tauri/target/debug/git-graph-desktop "$RUNNER_TEMP/git-graph-demo.mp4"
+          ffmpeg -v error -i "$RUNNER_TEMP/git-graph-demo.mp4" -f null -
+          ffprobe -v error -show_entries format=duration,size -of json "$RUNNER_TEMP/git-graph-demo.mp4"
+      - name: Encrypt the merged-build recording for private delivery
+        if: github.event_name == 'push'
+        run: |
+          openssl cms -encrypt -binary -aes256 -outform DER \
+            -in "$RUNNER_TEMP/git-graph-demo.mp4" -out "$RUNNER_TEMP/git-graph-demo.mp4.cms" \
+            scripts/demo-linux-recipient.pem
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'push'
+        with:
+          name: git-graph-native-demo-encrypted
+          path: ${{ runner.temp }}/git-graph-demo.mp4.cms
+          retention-days: 2
+          if-no-files-found: error

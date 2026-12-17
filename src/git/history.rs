@@ -115,6 +115,48 @@ pub fn load_history(
     finish_history(scope, repository.head, refs, commits, limit, &shallow)
 }
 
+pub(crate) fn unique_commits(
+    runner: &GitRunner,
+    repository: &RepoInfo,
+    tip: &ObjectId,
+    other: &ObjectId,
+    cancellation: &Cancellation,
+) -> Result<(Vec<Commit>, bool), Error> {
+    const MAX_COMMITS: usize = 200;
+    let max = format!("--max-count={}", MAX_COMMITS + 1);
+    let input = format!("{}\n^{}\n", tip.as_str(), other.as_str());
+    let cwd = repository
+        .worktree
+        .as_deref()
+        .unwrap_or(&repository.git_dir);
+    let output = runner
+        .run(
+            cwd,
+            Operation::Log,
+            [
+                "--stdin",
+                &max,
+                "--topo-order",
+                "--no-decorate",
+                "--no-color",
+                "--no-show-signature",
+                "--no-notes",
+                "--encoding=UTF-8",
+                "-z",
+                LOG_FORMAT,
+                "--",
+            ],
+            input.as_bytes(),
+            HISTORY_LIMIT_BYTES,
+            cancellation,
+        )?
+        .require_success(Operation::Log)?;
+    let mut commits = parse_log(&output.stdout, repository.object_format, MAX_COMMITS + 1)?;
+    let truncated = commits.len() > MAX_COMMITS;
+    commits.truncate(MAX_COMMITS);
+    Ok((commits, truncated))
+}
+
 fn load_shallow(path: &[u8], format: ObjectFormat) -> Result<HashSet<ObjectId>, Error> {
     let name = path
         .strip_suffix(b"\n")

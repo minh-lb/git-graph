@@ -90,7 +90,7 @@ enum Change<'a> {
     Delete,
 }
 
-fn validate(runner: &GitRunner, repository: &Path, name: &str) -> Result<String, Error> {
+pub(super) fn validate(runner: &GitRunner, repository: &Path, name: &str) -> Result<String, Error> {
     let invalid = || Error::InvalidRef("enter a valid short branch name".into());
     if name.is_empty()
         || name.len() > 1024
@@ -116,7 +116,7 @@ fn validate(runner: &GitRunner, repository: &Path, name: &str) -> Result<String,
     }
 }
 
-fn verify_commit(runner: &GitRunner, path: &Path, id: &ObjectId) -> Result<(), Error> {
+pub(super) fn verify_commit(runner: &GitRunner, path: &Path, id: &ObjectId) -> Result<(), Error> {
     let query = format!("{id}^{{commit}}");
     let result = runner.run(
         path,
@@ -136,7 +136,7 @@ fn verify_commit(runner: &GitRunner, path: &Path, id: &ObjectId) -> Result<(), E
     }
 }
 
-fn config_values(
+pub(super) fn config_values(
     runner: &GitRunner,
     path: &Path,
     scope: Option<&str>,
@@ -169,14 +169,22 @@ fn config_values(
         .collect()
 }
 
-struct Origin {
-    endpoint: String,
-    file: bool,
-    https: bool,
+pub(super) struct Origin {
+    pub(super) endpoint: String,
+    pub(super) file: bool,
+    pub(super) https: bool,
 }
 
 fn endpoint(runner: &GitRunner, path: &Path) -> Result<Origin, Error> {
-    let mut values = config_values(runner, path, None, "remote.origin.pushurl")?;
+    endpoint_for(runner, path, true)
+}
+
+pub(super) fn endpoint_for(runner: &GitRunner, path: &Path, push: bool) -> Result<Origin, Error> {
+    let mut values = if push {
+        config_values(runner, path, None, "remote.origin.pushurl")?
+    } else {
+        Vec::new()
+    };
     if values.is_empty() {
         values = config_values(runner, path, None, "remote.origin.url")?;
     }
@@ -403,7 +411,7 @@ fn origin(
     Ok(())
 }
 
-fn transport(
+pub(super) fn transport(
     runner: &GitRunner,
     path: &Path,
     origin: &Origin,
@@ -447,7 +455,7 @@ fn transport(
     })
 }
 
-fn remote_tip(
+pub(super) fn remote_tip(
     runner: &GitRunner,
     path: &Path,
     origin: &Origin,
@@ -491,10 +499,10 @@ fn track_delete(runner: &GitRunner, repository: &Path, name: &str, tip: &ObjectI
 }
 
 /// Create an owner-only sandbox without sharing mutable Git configuration.
-struct Scratch(PathBuf);
+pub(super) struct Scratch(pub(super) PathBuf);
 
 impl Scratch {
-    fn create() -> io::Result<Self> {
+    pub(super) fn create() -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let base = std::env::temp_dir();
         for _ in 0..128 {

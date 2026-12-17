@@ -19,6 +19,14 @@ pub enum Error {
     },
     #[error("invalid Git data: {0}")]
     CorruptData(&'static str),
+    #[error("History changed since opening this graph; reload before loading older commits")]
+    HistoryChanged,
+    #[error("The selected branches have no common ancestor")]
+    NoMergeBase,
+    #[error(
+        "The selected branches have multiple merge bases; a single reliable comparison base is unavailable"
+    )]
+    MultipleMergeBases,
     #[error("Git operation timed out")]
     Timeout,
     #[error("operation cancelled")]

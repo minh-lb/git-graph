@@ -47,6 +47,7 @@ pub enum Operation {
     Config,
     ForEachRef,
     Log,
+    MergeBase,
     CatFile,
     Show,
     DiffTree,
@@ -62,6 +63,7 @@ impl Operation {
             Self::Config => "config",
             Self::ForEachRef => "for-each-ref",
             Self::Log => "log",
+            Self::MergeBase => "merge-base",
             Self::CatFile => "cat-file",
             Self::Show => "show",
             Self::DiffTree => "diff-tree",
@@ -89,6 +91,56 @@ impl BranchCommand {
             Self::Probe => "ls-remote",
             Self::Fetch => "fetch",
             Self::Push => "push",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum SyncCommand {
+    Status,
+    RevList,
+    MergeBase,
+    Worktree,
+    Merge,
+}
+
+impl SyncCommand {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Status => "status",
+            Self::RevList => "rev-list",
+            Self::MergeBase => "merge-base",
+            Self::Worktree => "worktree",
+            Self::Merge => "merge",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum WorkingCommand {
+    Status,
+    Diff,
+    Hash,
+    Files,
+    Add,
+    Reset,
+    Apply,
+    WriteTree,
+    Commit,
+}
+
+impl WorkingCommand {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Status => "status",
+            Self::Diff => "diff",
+            Self::Hash => "hash-object",
+            Self::Files => "ls-files",
+            Self::Add => "add",
+            Self::Reset => "reset",
+            Self::Apply => "apply",
+            Self::WriteTree => "write-tree",
+            Self::Commit => "commit",
         }
     }
 }
@@ -251,6 +303,37 @@ impl GitRunner {
         )
     }
 
+    pub(super) fn run_sync_local(
+        &self,
+        directory: &Path,
+        operation: SyncCommand,
+        args: &[&str],
+    ) -> Result<Output, Error> {
+        let mut command = self.base_command(directory);
+        command.args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "rerere.enabled=false",
+            "-c",
+            "submodule.recurse=false",
+            "-c",
+            "merge.autoStash=false",
+        ]);
+        command.arg(operation.name()).args(args);
+        execute(
+            command,
+            b"",
+            8 * 1024 * 1024,
+            DEFAULT_TIMEOUT,
+            &Cancellation::default(),
+        )
+    }
+
     pub(super) fn update_tracking(&self, directory: &Path, commands: &[u8]) -> Result<(), Error> {
         let mut command = self.base_command(directory);
         command.args([
@@ -274,6 +357,80 @@ impl GitRunner {
                 "origin tracking references changed locally",
             ))
         }
+    }
+
+    pub(super) fn run_working<const N: usize>(
+        &self,
+        directory: &Path,
+        operation: WorkingCommand,
+        args: &[&OsStr],
+        input: &[u8],
+        index: Option<&Path>,
+        env: [(&str, &OsStr); N],
+    ) -> Result<Output, Error> {
+        let mut command = self.base_command(directory);
+        // Only the explicitly requested commit may execute Git hooks.
+        if !matches!(operation, WorkingCommand::Commit) {
+            command.args(["-c", "core.hooksPath=/dev/null"]);
+        }
+        command.args([
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "core.splitIndex=false",
+            "-c",
+            "submodule.recurse=false",
+        ]);
+        if let Some(index) = index {
+            command.env("GIT_INDEX_FILE", index);
+        }
+        command.envs(env);
+        command.arg(operation.name()).args(args);
+        execute(
+            command,
+            input,
+            8 * 1024 * 1024,
+            DEFAULT_TIMEOUT,
+            &Cancellation::default(),
+        )
+    }
+
+    pub(super) fn run_commit<const N: usize>(
+        &self,
+        directory: &Path,
+        hooks: &OsStr,
+        args: &[&OsStr],
+        input: &[u8],
+        index: &Path,
+        env: [(&str, &OsStr); N],
+    ) -> Result<Output, Error> {
+        let mut command = self.base_command(directory);
+        command.args([
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "core.splitIndex=false",
+        ]);
+        command
+            .arg("-c")
+            .arg(hooks)
+            .arg(WorkingCommand::Commit.name())
+            .args(args);
+        command
+            .env("GIT_INDEX_FILE", index)
+            .env("GIT_GRAPH_GIT", &self.executable)
+            .envs(env);
+        execute(
+            command,
+            input,
+            64 * 1024,
+            DEFAULT_TIMEOUT,
+            &Cancellation::default(),
+        )
     }
 
     fn command(

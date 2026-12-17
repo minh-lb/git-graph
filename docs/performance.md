@@ -50,3 +50,8 @@ npm run test:perf
 ```
 
 To compare another revision, set `GIT_GRAPH_UI_DIR` to the absolute path to its `ui/` folder before running the same browser test.
+
+
+## Batched graph strokes
+
+The graph keeps a path per visual style within each row instead of creating an element for every segment. On the synthetic 500-commit/65-branch fixture, wide graph edge paths dropped from **36,159 to 3,431** (about 90.5% fewer); the linear fixture stayed at 501. Two shared-host Chromium runs showed lower wide-render latency after batching, but the absolute p95 varied with CPU load and was not consistently below 300 ms. The node count is the reproducible structural gain; these numbers are not a native-app latency guarantee.
