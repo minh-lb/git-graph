@@ -82,6 +82,30 @@ fn merge_history_matches_independent_rev_list_for_both_object_formats() {
             })
             .collect();
         assert_eq!(found, oracle.lines().collect::<Vec<_>>());
+        let graph = git_graph::graph::layout(&data).unwrap();
+        let routing: Vec<_> = graph
+            .edges
+            .iter()
+            .map(|edge| {
+                let git_graph::graph::model::Endpoint::Commit(parent) = edge.endpoint else {
+                    panic!("complete history unexpectedly routes to a boundary");
+                };
+                (
+                    data.commits[edge.child].id.as_str(),
+                    data.commits[parent].id.as_str(),
+                )
+            })
+            .collect();
+        let expected: Vec<_> = oracle
+            .lines()
+            .flat_map(|line| {
+                let mut ids = line.split_ascii_whitespace();
+                let child = ids.next().unwrap();
+                ids.map(move |parent| (child, parent))
+            })
+            .collect();
+        assert_eq!(routing, expected);
+
         assert_eq!(data.index.len(), 4);
         assert!(data.boundaries.is_empty());
         assert!(!data.truncated);
