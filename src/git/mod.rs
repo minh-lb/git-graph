@@ -1,3 +1,4 @@
+pub mod branches;
 pub mod detail;
 pub mod diff;
 pub mod process;

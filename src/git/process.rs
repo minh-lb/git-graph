@@ -70,6 +70,29 @@ impl Operation {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum BranchCommand {
+    Local,
+    Validate,
+    Init,
+    Probe,
+    Fetch,
+    Push,
+}
+
+impl BranchCommand {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Local => "branch",
+            Self::Validate => "check-ref-format",
+            Self::Init => "init",
+            Self::Probe => "ls-remote",
+            Self::Fetch => "fetch",
+            Self::Push => "push",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Output {
     pub stdout: Vec<u8>,
@@ -155,23 +178,123 @@ impl GitRunner {
         }
     }
 
+    /// Mutation commands are intentionally not exposed through the read-only runner.
+    pub(super) fn run_branch(
+        &self,
+        directory: &Path,
+        operation: BranchCommand,
+        args: &[&str],
+        helpers: &[String],
+        file_transport: bool,
+    ) -> Result<Output, Error> {
+        let mut command = self.base_command(directory);
+        command.args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
+        ]);
+        if !matches!(operation, BranchCommand::Local | BranchCommand::Validate) {
+            // Only commands in the private temporary repository can use transport.
+            command.envs([
+                ("GIT_CONFIG_NOSYSTEM", "1"),
+                ("GIT_CONFIG_GLOBAL", "/dev/null"),
+                ("GIT_ASKPASS", "/bin/false"),
+                ("SSH_ASKPASS", "/bin/false"),
+                (
+                    "GIT_SSH_COMMAND",
+                    "ssh -oBatchMode=yes -oStrictHostKeyChecking=yes",
+                ),
+                (
+                    "GIT_ALLOW_PROTOCOL",
+                    if file_transport { "file" } else { "ssh:https" },
+                ),
+            ]);
+            command.args([
+                "-c",
+                "credential.helper=",
+                "-c",
+                "http.followRedirects=false",
+                "-c",
+                "http.sslVerify=true",
+                "-c",
+                "submodule.recurse=false",
+                "-c",
+                "push.recurseSubmodules=no",
+                "-c",
+                "push.gpgSign=false",
+                "-c",
+                "fetch.writeCommitGraph=false",
+            ]);
+            for helper in helpers {
+                command.arg("-c").arg(format!("credential.helper={helper}"));
+            }
+        }
+        command.arg(operation.name());
+        if file_transport && matches!(operation, BranchCommand::Push) {
+            // File origins execute receive-pack on this machine. Keep their
+            // hooks and checkout updates disabled too. This command is fixed;
+            // the destination and refspecs are separate Git arguments.
+            command.arg(
+                "--receive-pack=git -c core.hooksPath=/dev/null -c receive.denyCurrentBranch=refuse receive-pack",
+            );
+        }
+        command.args(args);
+        execute(
+            command,
+            b"",
+            64 * 1024,
+            DEFAULT_TIMEOUT,
+            &Cancellation::default(),
+        )
+    }
+
+    pub(super) fn update_tracking(&self, directory: &Path, commands: &[u8]) -> Result<(), Error> {
+        let mut command = self.base_command(directory);
+        command.args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "update-ref",
+            "--no-deref",
+            "--stdin",
+        ]);
+        let out = execute(
+            command,
+            commands,
+            64 * 1024,
+            DEFAULT_TIMEOUT,
+            &Cancellation::default(),
+        )?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(Error::CorruptData(
+                "origin tracking references changed locally",
+            ))
+        }
+    }
+
     fn command(
         &self,
         directory: &Path,
         operation: Operation,
         args: impl IntoIterator<Item = impl AsRef<OsStr>>,
     ) -> Command {
-        let mut command = Command::new(&self.executable);
+        let mut command = self.base_command(directory);
+        command.arg(operation.name()).args(args);
         command
-            .current_dir(directory)
-            .args([
-                "--no-pager",
-                "--literal-pathspecs",
-                "-c",
-                "core.fsmonitor=false",
-            ])
-            .arg(operation.name())
-            .args(args);
+    }
+
+    fn base_command(&self, directory: &Path) -> Command {
+        let mut command = Command::new(&self.executable);
+        command.current_dir(directory).args([
+            "--no-pager",
+            "--literal-pathspecs",
+            "-c",
+            "core.fsmonitor=false",
+        ]);
         isolate(&mut command, std::env::vars_os().map(|(key, _)| key));
         command
     }
@@ -405,7 +528,7 @@ fn transient(error: &io::Error) -> bool {
     )
 }
 
-fn diagnostic(stderr: &[u8]) -> String {
+pub(super) fn diagnostic(stderr: &[u8]) -> String {
     // Keep diagnostics single-line, bounded and free of URL credentials.
     String::from_utf8_lossy(stderr)
         .split_whitespace()

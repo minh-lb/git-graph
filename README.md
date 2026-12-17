@@ -1,6 +1,6 @@
 # Git Graph
 
-A read-only desktop app for exploring local Git repositories on **macOS and Ubuntu**. See commit ancestry, branch and tag labels, changed files and diffs in one window. Git Graph opens from the desktop launcher; there is no command-line interface.
+A desktop app for exploring Git history and managing branches on **macOS and Ubuntu**. See commit ancestry, branch and tag labels, changed files and diffs in one window. Git Graph opens from the desktop launcher; there is no command-line interface.
 
 ## Install
 
@@ -16,12 +16,18 @@ The macOS preview is ad-hoc signed (no Apple Developer ID) and not notarized. Ga
 ## Use
 
 1. Click **Open repository…** and choose a local Git folder. Toggle **Branches** or **Details** in the title bar when you want more room for history.
-2. Pick **All references**, **Current HEAD**, or a branch in the sidebar. Tags jump to their target if it is in the loaded history.
+2. The **Graph branch** dropdown defaults to **All branches**. Select a branch to show its reachable history or select **Current HEAD**. Turn on **Include origin** to add cached `origin/*` refs without fetching. Tags jump to their target if it is already loaded.
 3. Click a commit to see its parents, message and changed files. Click a file to see its diff. Merge diffs compare with the first parent.
 4. Choose **Dark** or **Light** in the title bar. Git Graph remembers the choice on this device.
 5. Search by hash, message, author or ref. Use **Filters** for author/date. Matches are highlighted without hiding graph rows. Click **Reload** after changes to the repository.
 
-The app reads up to 500 commits per view. It does not modify repositories, access remotes, or send telemetry. Partial/promisor repositories are not supported.
+The app reads up to 500 commits per view. Browsing history, filters, and Reload do not change a repository or contact a remote. Partial/promisor repositories are not supported. The app sends no telemetry.
+
+### Manage branches
+
+Open **Manage branches** and choose **Local** or **origin**. You can create a branch from the selected commit, rename it, or delete it. Local delete uses Git's safe deletion checks; the app does not force-delete an unmerged or checked-out branch. A deletion or an origin rename requires separate confirmation.
+
+Only explicit changes to **origin** contact the configured remote. They use your existing non-interactive Git authentication. Remote rename requires atomic push support, and protected branches may reject changes. If your cached origin list is stale, fetch it with Git outside the app and then click **Reload**.
 
 ## Screenshot
 

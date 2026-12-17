@@ -261,6 +261,17 @@ fn scope_ids(scope: &Scope, head: &Head, refs: &[Reference]) -> Result<Vec<Objec
                 .filter(|id| seen.insert(id.clone()))
                 .collect())
         }
+        Scope::Branches { include_origin } => {
+            let mut seen = HashSet::new();
+            Ok(refs
+                .iter()
+                .filter(|reference| {
+                    reference.kind == RefKind::Local || (*include_origin && reference.is_origin())
+                })
+                .map(|reference| reference.target.clone())
+                .filter(|id| seen.insert(id.clone()))
+                .collect())
+        }
         Scope::Branch(name) => {
             let name_bytes = name.as_slice();
             let full = name_bytes.starts_with(b"refs/");

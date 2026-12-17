@@ -32,10 +32,9 @@ h2 { font-size: 17px; letter-spacing: -.02em; }
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
   padding: 0 12px; border-bottom: 1px solid var(--border); background: #151b28;
 }
-.actions select { padding: 5px 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--raised); color: inherit; }
+.actions select, .scope-controls select, #branch-form select { padding: 5px 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--raised); color: inherit; }
 .branding, .actions { display: flex; align-items: center; gap: 6px; }
 .branding { font-size: 17px; font-weight: 700; letter-spacing: -.025em; }
-.local { font-size: 9px; letter-spacing: .1em; color: var(--mint); border: 1px solid #345653; padding: 4px 6px; border-radius: 5px; }
 footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 12px; color: var(--muted); border-top: 1px solid var(--border); font-size: 11px; }
 #footer-repo { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 footer span:last-child { white-space: nowrap; }
@@ -59,8 +58,12 @@ footer span:last-child { white-space: nowrap; }
 .ref-section[data-kind='tag'] button::before { content: '◇'; color: #ffd38c; }
 #refs button[aria-current='true'] { background: #263b40; border-color: #3f625f; color: #a5f4dc; }
 .history { grid-column: 2; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.history-head { padding: 6px 10px; display: flex; align-items: end; justify-content: space-between; gap: 8px; }
-#scope { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.history-head { padding: 5px 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#scope { font-size: 14px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.scope-controls { display: flex; align-items: center; min-width: 0; gap: 8px; white-space: nowrap; }
+.scope-controls select { min-width: 74px; max-width: 135px; padding: 3px 4px; }
+.scope-controls label { display: flex; align-items: center; gap: 3px; font-size: 11px; }
+.scope-controls input[type='checkbox'], .branch-confirm input { accent-color: var(--mint); margin: 0; }
 .history-count { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .tools, .filters { display: flex; align-items: center; gap: 6px; padding: 0 10px 6px; }
 .search { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 7px; padding: 0 7px; flex: 1; min-width: 90px; }
@@ -126,9 +129,20 @@ pre { font: 11px/1.45 var(--mono); tab-size: 4; margin: 0; }
 #patch .add { color: #9befba; background: #1a352e; }
 #patch .remove { color: #ffc3cc; background: #3a2533; }
 #patch .hunk { color: #b2a6ff; }
+#branch-dialog { color: inherit; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; width: min(420px, 90vw); padding: 18px; }
+#branch-dialog::backdrop { background: #0a1020a6; }
+#branch-form { display: grid; gap: 10px; }
+#branch-form label:not(.branch-confirm) { display: grid; gap: 4px; }
+.branch-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.branch-help, #branch-status { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+#branch-status:empty { display: none; }
+.branch-confirm, .branch-actions { display: flex; align-items: center; gap: 8px; }
+.branch-actions { justify-content: end; }
 @media (max-width: 1070px) {
   #workspace:not(.hide-refs) { --refs-width: 138px; }
   td.author { max-width: 85px; }
+  .scope-controls select { max-width: 110px; }
+  #scope { font-size: 13px; }
 }
 
 :root[data-theme='light'] {
@@ -145,7 +159,6 @@ pre { font: 11px/1.45 var(--mono); tab-size: 4; margin: 0; }
 :root[data-theme='light'] button:hover:not(:disabled), :root[data-theme='light'] tr.commit:hover { background: #e0e9f1; }
 :root[data-theme='light'] button.primary { color: #fff; }
 :root[data-theme='light'] button.primary:hover:not(:disabled) { background: #0d533d; }
-:root[data-theme='light'] .local { border-color: #86aa9e; }
 :root[data-theme='light'] th { background: #e4ecf4; }
 :root[data-theme='light'] tr.commit.selected,
 :root[data-theme='light'] #refs button[aria-current='true'],

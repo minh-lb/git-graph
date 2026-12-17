@@ -50,6 +50,7 @@ impl fmt::Display for ObjectId {
 pub enum Scope {
     Head,
     All,
+    Branches { include_origin: bool },
     Branch(Vec<u8>),
 }
 
@@ -102,6 +103,12 @@ pub struct Reference {
     pub name: Vec<u8>,
     pub kind: RefKind,
     pub target: ObjectId,
+}
+
+impl Reference {
+    pub fn is_origin(&self) -> bool {
+        self.kind == RefKind::Remote && self.name.starts_with(b"refs/remotes/origin/")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
