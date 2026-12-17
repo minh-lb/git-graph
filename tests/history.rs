@@ -229,20 +229,18 @@ fn detail_reads_full_multiline_message_from_exact_object_in_both_formats() {
 
 #[test]
 fn scope_resolution_accepts_exact_non_utf8_branch_bytes() {
-    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
     let repo = tempfile::tempdir().unwrap();
     let cwd = repo.path();
     git(cwd, &["init", "-q", "-b", "main"]);
     git(cwd, &["commit", "-q", "--allow-empty", "-m", "Root"]);
     let reference = b"refs/heads/raw-\xff";
-    let output = Command::new("git")
-        .current_dir(cwd)
-        .arg("update-ref")
-        .arg(OsStr::from_bytes(reference))
-        .arg("HEAD")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{:?}", output.stderr);
+    // Packed refs can preserve Git's raw names even on filesystems
+    // that reject an invalid UTF-8 loose-ref filename (such as macOS CI).
+    let tip = git(cwd, &["rev-parse", "HEAD"]);
+    let mut packed = format!("# pack-refs with: sorted \n{} ", tip.trim()).into_bytes();
+    packed.extend_from_slice(reference);
+    packed.push(b'\n');
+    std::fs::write(cwd.join(".git/packed-refs"), packed).unwrap();
     let selected = history(cwd, Scope::Branch(reference.to_vec()), 5).unwrap();
     assert_eq!(selected.commits[0].subject, "Root");
 }
