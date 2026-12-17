@@ -5,7 +5,7 @@ use git_graph::{
     git::process::GitRunner,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, Theme, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Default)]
@@ -151,6 +151,24 @@ async fn file_patch(
     .await
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ColorTheme {
+    Dark,
+    Light,
+}
+
+#[tauri::command]
+fn set_color_theme(window: WebviewWindow, theme: ColorTheme) -> Reply<()> {
+    let theme = match theme {
+        ColorTheme::Dark => Theme::Dark,
+        ColorTheme::Light => Theme::Light,
+    };
+    window
+        .set_theme(Some(theme))
+        .map_err(|error| error.to_string())
+}
+
 fn main() {
     if let Err(error) = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -159,7 +177,8 @@ fn main() {
             open_repository,
             load_history,
             commit_detail,
-            file_patch
+            file_patch,
+            set_color_theme
         ])
         .run(tauri::generate_context!())
     {

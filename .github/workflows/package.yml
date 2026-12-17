@@ -5,12 +5,18 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_artifacts:
+        description: Upload validated installers for the release workflow
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: desktop-package-${{ github.ref }}
+  group: ${{ inputs.release_artifacts && 'release-package' || 'desktop-package' }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -48,11 +54,15 @@ jobs:
           RUSTUP_TOOLCHAIN: stable
           BUNDLE: ${{ matrix.bundle }}
           CARGO_PROFILE_RELEASE_DEBUG: "0"
+          RELEASE_ARTIFACTS: ${{ inputs.release_artifacts }}
         run: |
           set -euo pipefail
           git --version
           rustc -Vv
           cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml --features custom-protocol -- -D warnings
+          if [[ "$RUNNER_OS" == "macOS" && "$RELEASE_ARTIFACTS" == "true" ]]; then
+            export APPLE_SIGNING_IDENTITY=-
+          fi
           npm run desktop -- build --ci --bundles "$BUNDLE" -- --locked
       - name: Check installed Linux app and launch under Xvfb
         if: runner.os == 'Linux'
@@ -67,6 +77,8 @@ jobs:
       - name: Check the macOS disk image and app structure
         if: runner.os == 'macOS'
         shell: bash
+        env:
+          RELEASE_ARTIFACTS: ${{ inputs.release_artifacts }}
         run: |
           set -euo pipefail
           package=$(find src-tauri/target/release/bundle/dmg -name '*.dmg' -type f -print -quit)
@@ -78,9 +90,23 @@ jobs:
           test -x "$mount/Git Graph.app/Contents/MacOS/git-graph-desktop"
           plutil -lint "$mount/Git Graph.app/Contents/Info.plist"
           file "$mount/Git Graph.app/Contents/MacOS/git-graph-desktop"
+          if [[ "$RELEASE_ARTIFACTS" == "true" ]]; then
+            app="$mount/Git Graph.app"
+            codesign --verify --deep --strict "$app"
+            "$app/Contents/MacOS/git-graph-desktop" >"$RUNNER_TEMP/desktop-smoke.log" 2>&1 &
+            pid=$!
+            sleep 5
+            if ! kill -0 "$pid" 2>/dev/null; then
+              cat "$RUNNER_TEMP/desktop-smoke.log" >&2
+              exit 1
+            fi
+            kill "$pid"
+            wait "$pid" || true
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: ${{ github.event.repository.private == true }}
+        if: ${{ inputs.release_artifacts || github.event.repository.private == true }}
         with:
           name: git-graph-desktop-${{ matrix.runner }}
           path: src-tauri/target/release/bundle/*/*.${{ matrix.bundle }}
           if-no-files-found: error
+          retention-days: 1
