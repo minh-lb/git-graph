@@ -5,6 +5,8 @@
 - **Target platforms:** macOS and Ubuntu, ARM64 and x86_64.
 - **Product:** A native Rust command-line Git history explorer with an interactive terminal UI (TUI).
 
+This is the architecture overview. [Requirements](requirements.md) owns product behavior; [technical specification](technical-spec.md) and [TUI specification](tui-spec.md) define implementation contracts; [test plan](test-plan.md), [implementation plan](implementation-plan.md) and [release plan](release-plan.md) define delivery gates. Resolve any conflict by updating affected documents together.
+
 ## 1. Objective and scope
 
 Enable developers to understand how commits, branches, merges and tags relate without leaving the terminal. The graph must represent actual commit ancestry, not infer relationships from branch names or timestamps.
@@ -24,7 +26,7 @@ Deferred: automatic refresh, arbitrary commit/branch comparison, checkout, cherr
 | FR-05 | Commit details | Show full ID, author, author date, committer date, message, parent IDs and attached refs. |
 | FR-06 | Changed files and diff | Show added, modified, deleted and renamed files; allow file selection and unified diff scrolling. Identify binary files and merge comparison base. |
 | FR-07 | Search | Case-insensitive literal matching on commit hash, subject, author name/email and attached ref names within loaded history. Next/previous match, no-match feedback. |
-| FR-08 | Filtering | Select a branch's reachable history; filter loaded commits by author and date. Preserve actual ancestry and disclose hidden rows. |
+| FR-08 | Filtering | Select a branch's reachable history; filter loaded commits by author and date. Preserve actual ancestry; dim and mark unmatched rows without removing them. |
 | FR-09 | Plain output | Produce a readable noninteractive graph; support output redirection, optional ASCII rendering and no-color output. |
 | FR-10 | Error handling | Display actionable Git/terminal errors, distinguish empty history from failure, return appropriate exit status and restore terminal state. |
 
@@ -36,7 +38,7 @@ Deferred: automatic refresh, arbitrary commit/branch comparison, checkout, cherr
 | `git graph` | Equivalent invocation when the executable is on PATH. |
 | `git-graph --all` | Include commits reachable from HEAD, local branches, remote-tracking branches and commit-pointing tags. |
 | `git-graph --branch main` | Include commits reachable from the specified branch, not just commits unique to it. |
-| `git-graph --limit 500` | Load at most 500 commits; default 500, positive integer. |
+| `git-graph --limit 500` | Load at most 500 commits; default 500, integer range 1–100000. |
 | `git-graph --path ~/Projects/app` | Select a repository directory; default current directory. |
 | `git-graph --plain` | Print graph without entering alternate screen or raw mode. |
 | `git-graph --ascii --no-color` | Disable Unicode graph glyphs and color respectively; flags apply in either mode. |
@@ -44,7 +46,7 @@ Deferred: automatic refresh, arbitrary commit/branch comparison, checkout, cherr
 
 `--all` and `--branch` are mutually exclusive. Branch resolution accepts an exact local or remote-tracking branch name; ambiguous or nonexistent names produce a clear error. With non-TTY stdin or stdout, automatically select plain mode; plain output disables color when stdout is redirected or NO_COLOR is set. TUI honors NO_COLOR but keeps distinct graph shapes. Errors go to stderr in plain mode.
 
-Exit codes: 0 success (including empty history and normal quit), 1 runtime/Git/repository error, 2 invalid arguments. Ctrl-C follows the platform's conventional interrupted status (130 where handled).
+Exit codes: 0 success (including empty history, closed pipe in plain mode and normal quit), 1 runtime/Git/repository error, 2 invalid arguments. Ctrl-C follows the platform's conventional interrupted status (130 where handled).
 
 ## 4. Terminal interaction
 
@@ -77,6 +79,7 @@ git-graph | example-project | HEAD: main | 500 commits
 | /, n, N | Enter search, next match, previous match. |
 | f | Open author/date filters. |
 | d | Open changed-file list and diff viewer for selected commit. |
+| r | Manually reload current scope. |
 | Tab / Shift-Tab | Cycle focused panel. |
 | Esc | Close overlay or return to graph. |
 | ?, q, Ctrl-C | Help, quit from graph (back from detail), interrupt. |
@@ -130,11 +133,11 @@ Resolve the repository using Git rather than assuming a physical .git directory.
 
 1. Discover repository location, HEAD state and object format using rev-parse and symbolic-ref.
 2. Enumerate refs using for-each-ref with explicit fields and NUL delimiters; resolve annotated tags to commit targets (ignore or report non-commit tags). Ignore symbolic remote HEAD as an independent branch.
-3. Resolve scope to full commit IDs; validate untrusted revision names with rev-parse --verify --end-of-options and a commit peel. Use the captured IDs for history walking, not mutable ref names.
-4. Load at most limit+1 commits in topological order (extra commit determines whether the limit truncates history). Use a fixed machine-readable format, e.g. `git log --max-count=N --topo-order --no-decorate --no-color --no-show-signature -z --format=%H%x00%P%x00%an%x00%ae%x00%aI%x00%cI%x00%s <resolved IDs> --`. Here N is limit+1; handle empty scope without invoking log and deduplicate resolved IDs. Parse the exact record contract against real Git fixtures; reject malformed structural fields.
+3. Resolve scope to full commit IDs; resolve branch names only against enumerated refs and validate full commit IDs. Use the captured IDs for history walking, not mutable ref names.
+4. Load at most limit+1 commits in topological order (extra commit determines whether the limit truncates history). Use a fixed machine-readable format, e.g. `git log --stdin --max-count=N --topo-order --no-decorate --no-color --no-show-signature -z --format=tformat:%H%x00%P%x00%an%x00%ae%x00%aI%x00%cI%x00%s --`. Here N is limit+1; handle empty scope without invoking log and send deduplicated resolved IDs via stdin. Parse the exact record contract against real Git fixtures; reject malformed structural fields.
 5. Fetch full message and file/diff detail on demand by full ID, not one subprocess per commit during initial load. Use an explicit parent-to-commit comparison; root uses empty-tree semantics. Default merge diff is first-parent comparison and clearly labeled.
 6. For paths, use NUL-delimited name-status data with rename detection; keep raw pathname bytes separately from sanitized display text. Apply literal pathspecs and end-of-options boundaries when viewing a file. A renamed file diff includes both old and new paths.
-7. Detect shallow repositories and incomplete object history. Mark missing parents as boundaries instead of inventing edges; partial clone missing objects must not trigger implicit fetching. Disable lazy fetch where supported and enforce offline operation for supported Git versions; if this cannot be guaranteed, reject the unsupported repository mode with an explanation.
+7. Detect shallow repositories and incomplete object history. Mark shallow commits as boundaries even if Git omits their parents; never invent edges. Reject partial/promisor repositories in MVP before walking objects, and disable lazy fetch where supported as defense in depth.
 
 Capture refs and commits as a best-effort snapshot, not an atomic view of the working repository. Manual refresh/reload replaces the snapshot; changes during loading may cause a retryable error. SHA-1 and SHA-256 full IDs are supported as opaque validated identifiers; abbreviated IDs are display-only.
 
@@ -161,7 +164,7 @@ For each commit:
 1. Find the lane targeting its ID; if none exists, open a lane for an independent head.
 2. Emit a commit node and connect every incoming lane for this ID, coalescing duplicate targets.
 3. For a non-root, continue the first parent in the current lane if that parent is not already active; route other parents into existing or new lanes. If a target is already active, route the edge to that lane.
-4. For a root, terminate its lane. Reuse free lanes deterministically; emit connector-only rows when required for unambiguous routing.
+4. For a true root, terminate its lane; for shallow roots, emit a boundary marker. Reuse free lanes deterministically; emit connector-only rows when required for unambiguous routing.
 5. After the last loaded commit, emit boundary continuations for pending parents; distinguish limit and shallow/missing-object boundaries where known.
 
 Maintain a target-to-lane map and ordered slots. Use deterministic color assignment tied to lane lifetime, not branch names. Preserve full edges when horizontally scrolling. Support criss-cross merges, independent roots, octopus merges, non-monotonic commit dates and repeated target coalescence. Avoid assigning semantic meaning to a lane's color.
@@ -174,7 +177,7 @@ Maintain a target-to-lane map and ordered slots. Use deterministic color assignm
 - Output is deterministic for the same ordered history and settings.
 - Connector rows must not be selectable as commits.
 
-Search highlights and moves among loaded matches without changing ancestry. Author/date filters collapse consecutive unmatched commit rows into clearly labeled hidden-history spans while preserving the underlying routes and count; connector paths must remain unambiguous. If a span cannot be represented faithfully, keep its unmatched rows dimmed rather than fabricate an edge. Branch selection reloads the reachable graph for that scope. Search/filter never imply that a match does not exist outside loaded history.
+Search highlights and moves among loaded matches without changing ancestry. Author/date filters retain all commit rows and mark unmatched ones dimmed/nonselectable, preserving the graph geometry and count. Branch selection reloads the reachable graph for that scope. Search/filter never imply that a match does not exist outside loaded history.
 
 Target layout cost: O(N × W + E) with N commits, E parent edges and W maximum concurrent lanes, excluding rendering and Git traversal. Render only viewport rows; store sparse routing primitives rather than full-width strings where practical. Benchmark wide graphs before claiming the target is met.
 
@@ -203,6 +206,12 @@ git-graph/
   README.md
   docs/
     design.md
+    requirements.md
+    technical-spec.md
+    tui-spec.md
+    test-plan.md
+    implementation-plan.md
+    release-plan.md
   src/
     main.rs
     lib.rs
@@ -291,8 +300,8 @@ Local development: `cargo install --path . --locked`. Homebrew and crates.io dis
 ## 13. Open decisions and risks
 
 - Confirm exact minimum Git/Rust/OS versions and available runner targets in phase 1.
-- Validate graph lane crossing and hidden-history spans with fixtures before finalizing rendering rules.
-- Validate safe offline behavior for partial clones; unsupported cases must fail clearly.
+- Validate graph lane crossing and unchanged filter geometry with fixtures before finalizing rendering rules.
+- Validate rejection of partial/promisor repositories and offline guarantees for supported repositories.
 - Confirm executable/package name and license before public distribution.
 - Performance targets depend on actual graph shape, Git object availability and hardware; benchmark before publishing claims.
 
