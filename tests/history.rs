@@ -1,0 +1,162 @@
+use std::{path::Path, process::Command};
+
+use git_graph::{
+    domain::{BoundaryReason, History, HistoryLimit, RefKind, Scope},
+    error::Error,
+    git::{
+        history::load_history,
+        process::{Cancellation, GitRunner},
+        repository::discover,
+    },
+};
+
+fn git(cwd: &Path, args: &[&str]) -> String {
+    let mut command = Command::new("git");
+    for (key, _) in std::env::vars_os() {
+        if key.as_encoded_bytes().starts_with(b"GIT_") {
+            command.env_remove(key);
+        }
+    }
+    let output = command
+        .current_dir(cwd)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("LC_ALL", "C")
+        .env("GIT_AUTHOR_DATE", "2024-01-01T00:00:00+00:00")
+        .env("GIT_COMMITTER_DATE", "2024-01-01T00:00:00+00:00")
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn history(path: &Path, scope: Scope, limit: u32) -> Result<History, Error> {
+    let runner = GitRunner::resolve()?;
+    let cancel = Cancellation::default();
+    let repo = discover(&runner, path, &cancel)?;
+    load_history(
+        &runner,
+        &repo,
+        scope,
+        HistoryLimit::new(limit).unwrap(),
+        &cancel,
+    )
+}
+
+#[test]
+fn merge_history_matches_independent_rev_list_for_both_object_formats() {
+    for format in ["sha1", "sha256"] {
+        let repo = tempfile::tempdir().unwrap();
+        let cwd = repo.path();
+        let object_format = format!("--object-format={format}");
+        git(cwd, &["init", "-q", "-b", "main", &object_format]);
+        git(cwd, &["commit", "-q", "--allow-empty", "-m", "Root"]);
+        git(cwd, &["branch", "side"]);
+        git(cwd, &["commit", "-q", "--allow-empty", "-m", "Main"]);
+        git(cwd, &["checkout", "-q", "side"]);
+        git(cwd, &["commit", "-q", "--allow-empty", "-m", "Side"]);
+        git(cwd, &["checkout", "-q", "main"]);
+        git(cwd, &["merge", "-q", "--no-ff", "-m", "Merge", "side"]);
+
+        let data = history(cwd, Scope::Head, 20).unwrap();
+        let oracle = git(cwd, &["rev-list", "--parents", "--topo-order", "HEAD"]);
+        let found: Vec<_> = data
+            .commits
+            .iter()
+            .map(|commit| {
+                std::iter::once(commit.id.as_str())
+                    .chain(commit.parents.iter().map(|id| id.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        assert_eq!(found, oracle.lines().collect::<Vec<_>>());
+        assert_eq!(data.index.len(), 4);
+        assert!(data.boundaries.is_empty());
+        assert!(!data.truncated);
+
+        let data = history(cwd, Scope::Head, 1).unwrap();
+        assert_eq!(data.commits.len(), 1);
+        assert_eq!(data.boundaries.len(), 2);
+        assert!(data.truncated);
+        assert!(
+            data.boundaries
+                .iter()
+                .all(|b| b.reason == BoundaryReason::Limit)
+        );
+    }
+}
+
+#[test]
+fn all_scope_peels_nested_tags_and_excludes_symbolic_and_non_commit_refs() {
+    let repo = tempfile::tempdir().unwrap();
+    let cwd = repo.path();
+    git(cwd, &["init", "-q", "-b", "main"]);
+    git(cwd, &["commit", "-q", "--allow-empty", "-m", "First"]);
+    let first = git(cwd, &["rev-parse", "HEAD"]);
+    git(cwd, &["tag", "-a", "-m", "Tag", "annotated"]);
+    git(cwd, &["tag", "-a", "-m", "Nested", "nested", "annotated"]);
+    git(cwd, &["tag", "-a", "-m", "Tree", "tree-tag", "HEAD^{tree}"]);
+    git(
+        cwd,
+        &["update-ref", "refs/remotes/origin/main", first.trim()],
+    );
+    git(
+        cwd,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    git(cwd, &["branch", "origin/main"]);
+    git(cwd, &["commit", "-q", "--allow-empty", "-m", "Second"]);
+    let snapshot = history(cwd, Scope::All, 20).unwrap();
+    assert_eq!(snapshot.commits.len(), 2);
+    let tags: Vec<_> = snapshot
+        .refs
+        .iter()
+        .filter(|r| r.kind == RefKind::Tag)
+        .collect();
+    assert_eq!(tags.len(), 2);
+    assert!(tags.iter().all(|tag| tag.target.as_str() == first.trim()));
+    assert!(!snapshot.refs.iter().any(|r| r.name.ends_with(b"/HEAD")));
+    assert!(matches!(
+        history(cwd, Scope::Branch("origin/main".into()), 20),
+        Err(Error::InvalidRef(_))
+    ));
+    assert!(matches!(
+        history(cwd, Scope::Branch("HEAD~1".into()), 20),
+        Err(Error::InvalidRef(_))
+    ));
+    let remote = history(cwd, Scope::Branch("refs/remotes/origin/main".into()), 20).unwrap();
+    assert_eq!(remote.commits.len(), 1);
+    assert_eq!(remote.commits[0].id.as_str(), first.trim());
+}
+
+#[test]
+fn distinguishes_unborn_history_and_shallow_boundary_without_inventing_parent() {
+    let repo = tempfile::tempdir().unwrap();
+    let cwd = repo.path();
+    git(cwd, &["init", "-q", "-b", "main"]);
+    assert!(history(cwd, Scope::Head, 3).unwrap().commits.is_empty());
+    git(cwd, &["commit", "-q", "--allow-empty", "-m", "Parent"]);
+    git(cwd, &["commit", "-q", "--allow-empty", "-m", "Shallow"]);
+    std::fs::write(cwd.join(".git/shallow"), git(cwd, &["rev-parse", "HEAD"])).unwrap();
+    let snapshot = history(cwd, Scope::Head, 3).unwrap();
+    assert_eq!(snapshot.commits.len(), 1);
+    assert_eq!(snapshot.boundaries.len(), 1);
+    assert_eq!(snapshot.boundaries[0].reason, BoundaryReason::Shallow);
+    assert_eq!(snapshot.boundaries[0].target, None);
+}

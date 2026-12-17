@@ -1,4 +1,6 @@
-use std::{fmt, path::PathBuf};
+use std::{collections::HashMap, fmt, path::PathBuf};
+
+use chrono::{DateTime, FixedOffset};
 
 use crate::error::Error;
 
@@ -86,6 +88,56 @@ impl HistoryLimit {
     pub const fn with_probe(self) -> u32 {
         self.0 + 1
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefKind {
+    Local,
+    Remote,
+    Tag,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reference {
+    pub name: Vec<u8>,
+    pub kind: RefKind,
+    pub target: ObjectId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Commit {
+    pub id: ObjectId,
+    pub parents: Vec<ObjectId>,
+    pub author: String,
+    pub email: String,
+    pub authored_at: DateTime<FixedOffset>,
+    pub committed_at: DateTime<FixedOffset>,
+    pub subject: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BoundaryReason {
+    Limit,
+    Shallow,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Boundary {
+    pub child: ObjectId,
+    pub target: Option<ObjectId>,
+    pub reason: BoundaryReason,
+}
+
+#[derive(Debug)]
+pub struct History {
+    pub scope: Scope,
+    pub head: Head,
+    pub refs: Vec<Reference>,
+    pub commits: Vec<Commit>,
+    pub index: HashMap<ObjectId, usize>,
+    pub boundaries: Vec<Boundary>,
+    pub truncated: bool,
 }
 
 #[cfg(test)]
