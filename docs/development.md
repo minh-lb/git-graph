@@ -1,0 +1,50 @@
+# Git Graph development
+
+To install Git Graph without building it, use the [prebuilt installers](../README.md#install).
+
+## Build from source
+
+Install current stable [Rust](https://rustup.rs/), Node.js 22 or newer and the [Tauri desktop prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+**Ubuntu**
+```sh
+sudo apt update
+sudo apt install build-essential git libwebkit2gtk-4.1-dev libgtk-3-dev \
+  libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+```
+
+**macOS**
+```sh
+xcode-select --install
+```
+
+**Either platform**
+```sh
+git clone https://github.com/minh-lb/git-graph.git
+cd git-graph
+npm ci --ignore-scripts
+npm run desktop -- dev
+```
+
+Build an installer on the target OS:
+
+```sh
+# Ubuntu
+npm run desktop -- build --ci --bundles deb -- --locked
+# macOS
+npm run desktop -- build --ci --bundles dmg -- --locked
+```
+
+Installers are written to `src-tauri/target/release/bundle/`.
+
+## Verify
+
+```sh
+cargo test --locked --all-targets
+npm test
+npx playwright install chromium --only-shell
+npm run test:browser
+```
+
+See the [performance report](performance.md) for measurements and reproduction commands. The Rust suite runs real Git repositories. The browser suite tests the desktop UI against a synthetic IPC fixture; it is not a native installer test. The packaging workflow builds DEB and DMG for both x86-64 and ARM64.
+
