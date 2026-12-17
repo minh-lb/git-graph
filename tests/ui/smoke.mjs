@@ -59,6 +59,10 @@ try {
       return { revision: ++revision, selection, view: { repository: 'git-graph-demo', directory: '/demo/git-graph-demo', head: 'main', refs, commits, rows, lanes: branch ? 1 : 2, truncated: false } };
     };
     window.__TAURI__ = { core: { async invoke(command, payload) {
+      if (command === 'set_color_theme') {
+        document.documentElement.dataset.nativeTheme = payload.theme;
+        return null;
+      }
       if (command === 'open_repository') {
         if (++picker === 1) return null;
         if (picker === 2) throw new Error('not a Git repository');
@@ -133,6 +137,23 @@ try {
   await page.getByRole('button', { name: 'M src/export.rs' }).click();
   await page.locator('#patch .add').filter({ hasText: 'write_header' }).waitFor();
   assert.deepEqual(errors, []);
+  if (!capture) {
+    const theme = page.getByRole('combobox', { name: 'Color theme' });
+    assert.equal(await theme.inputValue(), 'dark');
+    const darkBackground = await page.locator('html').evaluate(node => getComputedStyle(node).backgroundColor);
+    await theme.selectOption('light');
+    await page.waitForFunction(() => document.documentElement.dataset.nativeTheme === 'light');
+    assert.notEqual(await page.locator('html').evaluate(node => getComputedStyle(node).backgroundColor), darkBackground);
+    assert.equal(await page.locator('#history tr.commit').count(), 6);
+    assert.match(await page.locator('#patch').textContent(), /write_header/);
+    await page.reload();
+    assert.equal(await theme.inputValue(), 'light');
+    await page.waitForFunction(() => document.documentElement.dataset.nativeTheme === 'light');
+    assert.equal(await page.locator('html').evaluate(node => getComputedStyle(node).colorScheme), 'light');
+    await theme.selectOption('dark');
+    await page.waitForFunction(() => document.documentElement.dataset.nativeTheme === 'dark');
+    assert.equal(await page.locator('html').evaluate(node => getComputedStyle(node).backgroundColor), darkBackground);
+  }
   if (capture) {
     const output = process.env.GIT_GRAPH_CAPTURE_DIR || 'test-results';
     await pause();

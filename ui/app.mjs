@@ -336,6 +336,23 @@ async function openPatch(id, index, display, button) {
   }
 }
 
+const themeKey = 'git-graph-theme';
+
+function applyTheme(value) {
+  const theme = value === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = theme;
+  $('theme').value = theme;
+  try { localStorage.setItem(themeKey, theme); } catch { /* storage may be disabled */ }
+  if (window.__TAURI__?.core) {
+    void invoke('set_color_theme', { theme }).catch(error => console.warn('Native theme:', error));
+  }
+}
+
+let storedTheme;
+try { storedTheme = localStorage.getItem(themeKey); } catch { /* use Dark */ }
+applyTheme(storedTheme);
+$('theme').addEventListener('change', event => applyTheme(event.currentTarget.value));
+
 const open = () => switchView(() => invoke('open_repository'), { newRepo: true });
 $('open').addEventListener('click', open);
 $('start').addEventListener('click', open);
