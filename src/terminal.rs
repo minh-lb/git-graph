@@ -18,8 +18,8 @@ use ratatui::{
     backend::CrosstermBackend,
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
-    text::{Line, Span},
-    widgets::{Paragraph, Wrap},
+    text::Line,
+    widgets::{Block, Borders, Paragraph, Wrap},
 };
 
 use crate::{
@@ -34,7 +34,8 @@ use crate::{
         diff::{self, Base, ChangedFile},
         process::{Cancellation, GitRunner},
     },
-    graph::{Cell, RowKind},
+    graph::RowKind,
+    history_table::{self, Columns},
     plain::{Labels, safe_line, write_row},
     scope::Picker,
     snapshot::Snapshot,
@@ -1055,18 +1056,21 @@ impl Screen {
                 }
                 return;
             }
-            let (body, preview) = if area.width >= 100 && area.height >= 24 {
-                let [graph, preview] =
+            let [body, context] = Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
+            let wide = area.width >= 112 && area.height >= 24;
+            let (body, preview) = if wide {
+                let [history, preview] =
                     Layout::horizontal([Constraint::Fill(1), Constraint::Length(30)]).areas(body);
-                (graph, preview)
+                (history, preview)
             } else {
-                let [graph, preview] =
+                let [history, preview] =
                     Layout::vertical([Constraint::Fill(1), Constraint::Length(3)]).areas(body);
-                (graph, preview)
+                (history, preview)
             };
             self.body_height = body.height;
             self.view.resize(usize::from(body.height));
-            frame.render_widget(Paragraph::new(self.header.as_str()), header);
+            let muted = if self.display.color { Style::new().fg(Color::Gray) } else { Style::new() };
+            frame.render_widget(Paragraph::new(self.header.as_str()).style(muted), context);
             frame.render_widget(
                 Paragraph::new(
                     "q: quit · d diff · r reload · b branches · / search · f filter · Enter: detail",
@@ -1108,24 +1112,50 @@ impl Screen {
             if snapshot.rows.is_empty() {
                 frame.render_widget(Paragraph::new("No commits in this scope."), body);
             }
+            let inspector = if wide {
+                Block::new().borders(Borders::LEFT).title(" Selected commit ")
+            } else {
+                Block::new().title(" Selected commit ")
+            };
+            let inner = if self.display.ascii {
+                Rect { y: preview.y + 1, height: preview.height.saturating_sub(1), ..preview }
+            } else {
+                inspector.inner(preview)
+            };
+            if self.display.ascii {
+                frame.render_widget(Paragraph::new("Selected commit").block(Block::new()), Rect { height: 1, ..preview });
+            } else {
+                frame.render_widget(inspector, preview);
+            }
             if let Some(index) = self.view.selected() {
                 let commit = &snapshot.history.commits[index];
-                let summary = format!(
-                    "{}
-{} · {}",
-                    safe_line(&commit.subject, 200),
-                    safe_line(&commit.author, 100),
-                    commit.authored_at.format("%Y-%m-%d"),
-                );
-                frame.render_widget(Paragraph::new(summary).wrap(Wrap { trim: false }), preview);
+                let subject = safe_line(&commit.subject, 200);
+                let author = safe_line(&commit.author, 100);
+                let date = commit.authored_at.format("%Y-%m-%d");
+                let metadata = if wide {
+                    format!("
+{subject}
+
+Author: {author}
+Date: {date}
+
+{}", commit.id.as_str())
+                } else {
+                    format!("{subject}
+{author} · {date}")
+                };
+                frame.render_widget(Paragraph::new(metadata).wrap(Wrap { trim: false }), inner);
             }
+            let rows = snapshot.rows.iter().skip(self.view.top()).take(usize::from(body.height));
+            let graph_width = rows.clone().map(|row| row.cells.len()).max().unwrap_or(0);
+            let hash_width = rows.clone().filter_map(|row| match row.kind {
+                RowKind::Commit(i) => Some(labels.hash(i, &snapshot.history.commits[i].id).len()),
+                _ => None,
+            }).max().unwrap_or(7);
+            let line_width = body.width - 2;
+            let columns = Columns::new(line_width, graph_width, hash_width);
             let mut lines = Vec::new();
-            for row in snapshot
-                .rows
-                .iter()
-                .skip(self.view.top())
-                .take(usize::from(body.height))
-            {
+            for row in rows {
                 let (selected, matched, excluded) = match row.kind {
                     RowKind::Commit(index) => (
                         self.view.selected() == Some(index),
@@ -1134,36 +1164,23 @@ impl Screen {
                     ),
                     _ => (false, false, false),
                 };
-                let mut bytes = Vec::new();
-                if let Err(error) = write_row(
-                    &mut bytes,
-                    &snapshot.history,
-                    &snapshot.layout,
-                    row,
-                    DisplayOptions { color: false, ..self.display },
-                    labels,
-                ) {
-                    render_error = Some(error);
-                    break;
-                }
-                let text = String::from_utf8_lossy(&bytes);
-                let line = if self.display.color {
-                    let tail_at = text.char_indices().nth(row.cells.len()).map_or(text.len(), |(index, _)| index);
-                    let mut spans = row.cells.iter().enumerate().map(|(lane, cell)| {
-                        let mut span = Span::raw(cell.glyph(self.display.ascii).to_string());
-                        if !matches!(cell, Cell::Empty | Cell::Crossing | Cell::Horizontal) {
-                            span = span.style(Style::new().fg(Color::Indexed(1 + (lane % 6) as u8)));
+                let line = match row.kind {
+                    RowKind::Commit(index) => columns.commit(snapshot, row, index, labels, self.display),
+                    RowKind::Connector => Line::from(history_table::glyphs(row, self.display)),
+                    RowKind::Boundary => {
+                        let mut bytes = Vec::new();
+                        if let Err(error) = write_row(
+                            &mut bytes, &snapshot.history, &snapshot.layout, row,
+                            DisplayOptions { color: false, ..self.display }, labels,
+                        ) {
+                            render_error = Some(error);
+                            break;
                         }
-                        span
-                    }).collect::<Vec<_>>();
-                    spans.push(Span::raw(text[tail_at..].to_owned()));
-                    Line::from(spans)
-                } else {
-                    Line::from(text.into_owned())
+                        Line::from(String::from_utf8_lossy(&bytes).into_owned())
+                    }
                 };
                 lines.push((selected, matched, excluded, line));
             }
-            let line_width = body.width - 2;
             let max_width = lines
                 .iter()
                 .map(|(_, _, _, line)| line.width())
@@ -1173,6 +1190,15 @@ impl Screen {
             self.horizontal = self
                 .horizontal
                 .min(u16::try_from(max_scroll).unwrap_or(u16::MAX));
+            let heading_style = if self.display.color {
+                Style::new().fg(Color::White).bg(Color::Indexed(236)).add_modifier(Modifier::BOLD)
+            } else {
+                Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+            };
+            frame.render_widget(
+                Paragraph::new(columns.heading()).style(heading_style).scroll((0, self.horizontal)),
+                Rect::new(header.x + 2, header.y, line_width, 1),
+            );
             for (y, (selected, matched, excluded, line)) in lines.into_iter().enumerate() {
                 let y = body.y + y as u16;
                 let marker = match (selected, matched, excluded) {

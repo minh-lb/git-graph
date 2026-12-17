@@ -190,6 +190,14 @@ with tempfile.TemporaryDirectory() as temp:
             captured.extend(read_chunk(0.1))
         assert all(needle in captured for needle in expected), (expected, captured)
 
+    def observe_marker(row):
+        marker = re.compile(rb"\x1b\[" + str(row).encode() + rb";1H(?:\x1b\[[0-9;]*m)*>")
+        captured = bytearray()
+        deadline = time.monotonic() + 5
+        while not marker.search(captured) and time.monotonic() < deadline:
+            captured.extend(read_chunk(0.1))
+        assert marker.search(captured), (row, captured)
+
     def observe_screen(expected):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
@@ -204,7 +212,13 @@ with tempfile.TemporaryDirectory() as temp:
         [binary, "--path", temp], env=env, stdin=slave, stdout=slave, stderr=slave
     )
     try:
-        observe(b"\x1b[2;1H>")
+        observe_marker(2)
+        observe_screen("Graph")
+        observe_screen("Commit message")
+        observe_screen("Author")
+        observe_screen("Date")
+        observe_screen("Hash")
+        observe_screen("Selected commit")
         tip = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=temp).strip()
         os.write(master, b"\r")
         observe(tip, b"Unicode.")
@@ -218,11 +232,11 @@ with tempfile.TemporaryDirectory() as temp:
         os.write(master, b"q")
         observe_screen("Commit details")
         os.write(master, b"q")
-        observe(b"\x1b[2;1H>")
+        observe_marker(2)
         os.write(master, b"\r")
         observe(b"Unicode.")
         os.write(master, b"q")
-        observe(b"\x1b[2;1H>")
+        observe_marker(2)
         print("commit detail shows full object ID and Unicode body; q returns to graph: PASS")
         print("diff from detail shows first parent, text and binary patches and restores origin: PASS")
         os.write(master, b"b")
@@ -274,20 +288,20 @@ with tempfile.TemporaryDirectory() as temp:
         observe_screen("Enter: detail")
         print("literal search wraps, no match keeps app open, invalid date/clear filter: PASS")
         os.write(master, b"\x1b[H")
-        observe(b"\x1b[2;1H>")
+        observe_marker(2)
         os.write(master, b"\x1b[B")
-        observe(b"\x1b[3;1H>")
+        observe_marker(3)
         resize(15, 60)
         process.send_signal(signal.SIGWINCH)
-        observe(b"\x1b[3;1H>")
+        observe_marker(3)
         resize(10, 40)
         process.send_signal(signal.SIGWINCH)
         observe(b"small")
         resize(40, 120)
         process.send_signal(signal.SIGWINCH)
-        observe(b"\x1b[3;1H>")
+        observe_marker(3)
         os.write(master, b"\x1b[<0;1;2M")
-        observe(b"\x1b[2;1H>")
+        observe_marker(2)
         subprocess.run(
             ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
              "commit", "--allow-empty", "--no-gpg-sign", "-qm", "Reloaded history"],
@@ -298,7 +312,7 @@ with tempfile.TemporaryDirectory() as temp:
         # Retain the same selected commit, which moved down after the reload.
         resize(25, 80)
         process.send_signal(signal.SIGWINCH)
-        observe(b"\x1b[3;1H>")
+        observe_marker(3)
         git_dir = pathlib.Path(temp) / ".git"
         parked = pathlib.Path(temp) / "parked"
         git_dir.rename(parked)
@@ -306,7 +320,7 @@ with tempfile.TemporaryDirectory() as temp:
             os.write(master, b"r")
             observe(b"failed;")
             os.write(master, b"\x1b[A")
-            observe(b"\x1b[2;1H>")
+            observe_marker(2)
         finally:
             parked.rename(git_dir)
         os.write(master, b"q")
