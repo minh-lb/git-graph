@@ -1,10 +1,22 @@
-use std::{ffi::OsString, io::IsTerminal, path::PathBuf, process::ExitCode};
+use std::{
+    ffi::OsString,
+    io::{self, IsTerminal},
+    path::PathBuf,
+    process::ExitCode,
+};
 
 use clap::{Parser, error::ErrorKind};
 
 use crate::{
     domain::{HistoryLimit, Scope},
-    error::Exit,
+    error::{Error, Exit},
+    git::{
+        history::load_history,
+        process::{Cancellation, GitRunner},
+        repository::discover,
+    },
+    graph::{layout, route},
+    plain::{safe_line, write_graph},
 };
 
 #[derive(Debug, Parser)]
@@ -86,13 +98,44 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
             return exit.into();
         }
     };
-    let _display = parsed.display(
+    let display = parsed.display(
         std::io::stdin().is_terminal(),
         std::io::stdout().is_terminal(),
         std::env::var_os("NO_COLOR").is_some(),
     );
-    eprintln!("Git history is not available yet.");
-    Exit::RuntimeError.into()
+    // Until the terminal lifecycle is available, both entry modes use the
+    // same plain renderer. Never take over the terminal from this path.
+    let result = (|| {
+        let runner = GitRunner::resolve()?;
+        let cancellation = Cancellation::default();
+        let repository = discover(&runner, &parsed.path, &cancellation)?;
+        let history = load_history(
+            &runner,
+            &repository,
+            parsed.scope(),
+            parsed.history_limit(),
+            &cancellation,
+        )?;
+        let layout = layout(&history)?;
+        let rows = route(&layout)?;
+        write_graph(
+            io::BufWriter::new(io::stdout().lock()),
+            &history,
+            &layout,
+            &rows,
+            display,
+        )
+        .map_err(Error::Io)
+    })();
+    match result {
+        Ok(()) => Exit::Success,
+        Err(Error::Io(error)) if error.kind() == io::ErrorKind::BrokenPipe => Exit::Success,
+        Err(error) => {
+            eprintln!("{}", safe_line(&error.to_string(), 512));
+            Exit::RuntimeError
+        }
+    }
+    .into()
 }
 
 #[cfg(test)]
