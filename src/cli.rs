@@ -129,18 +129,18 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
         let layout = layout(&history)?;
         let rows = route(&layout)?;
         if display.mode == Mode::Interactive {
-            let mut preview = Vec::new();
-            write_graph(
-                &mut preview,
+            let repository_path = repository
+                .worktree
+                .as_deref()
+                .unwrap_or(&repository.git_dir);
+            return crate::terminal::run(
                 &history,
                 &layout,
-                &rows[..rows.len().min(160)],
-                DisplayOptions {
-                    color: false,
-                    ..display
-                },
-            )?;
-            return crate::terminal::run(&String::from_utf8_lossy(&preview), &cancellation);
+                &rows,
+                display,
+                repository_path,
+                &cancellation,
+            );
         }
         // Git has been reaped and plain output owns no terminal state. Exit
         // immediately on SIGINT even when a downstream consumer blocks write.

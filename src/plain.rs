@@ -18,58 +18,10 @@ pub fn write_graph(
         return out.flush();
     }
 
-    let lengths = prefix_lengths(history);
-    let mut labels = vec![Vec::new(); history.commits.len()];
-    for reference in &history.refs {
-        if let Some(&index) = history.index.get(&reference.target) {
-            let name = reference
-                .name
-                .strip_prefix(b"refs/heads/")
-                .or_else(|| reference.name.strip_prefix(b"refs/tags/"))
-                .or_else(|| reference.name.strip_prefix(b"refs/remotes/"))
-                .unwrap_or(&reference.name);
-            labels[index].push(name);
-        }
-    }
+    let labels = Labels::new(history);
 
     for row in rows {
-        for (lane, cell) in row.cells.iter().enumerate() {
-            let glyph = cell.glyph(display.ascii);
-            if display.color && !matches!(cell, Cell::Empty | Cell::Crossing | Cell::Horizontal) {
-                write!(out, "\x1b[{}m{}\x1b[0m", 31 + lane % 6, glyph)?;
-            } else {
-                write!(out, "{glyph}")?;
-            }
-        }
-        match row.kind {
-            RowKind::Commit(index) => {
-                let commit = &history.commits[index];
-                write!(out, " {}", &commit.id.as_str()[..lengths[index]])?;
-                for &name in &labels[index] {
-                    write!(out, " [{}]", safe_line(&String::from_utf8_lossy(name), 200))?;
-                }
-                write!(out, " {}", safe_line(&commit.subject, 400))?;
-            }
-            RowKind::Boundary => {
-                for (lane, cell) in row.cells.iter().enumerate() {
-                    let Cell::Boundary(index) = cell else {
-                        continue;
-                    };
-                    let end = &layout.ends[*index];
-                    let reason = match end.reason {
-                        BoundaryReason::Limit => "history limit",
-                        BoundaryReason::Shallow => "shallow history",
-                        BoundaryReason::Unavailable => "unavailable parent",
-                    };
-                    write!(out, " [lane {}: {reason}", lane + 1)?;
-                    if let Some(target) = &end.target {
-                        write!(out, " {target}")?;
-                    }
-                    write!(out, "]")?;
-                }
-            }
-            RowKind::Connector => {}
-        }
+        write_row(&mut out, history, layout, row, display, &labels)?;
         writeln!(out)?;
     }
     if history.truncated
@@ -81,6 +33,82 @@ pub fn write_graph(
         writeln!(out, "[history limit: more commits omitted]")?;
     }
     out.flush()
+}
+
+pub(crate) struct Labels<'a> {
+    lengths: Vec<usize>,
+    names: Vec<Vec<&'a [u8]>>,
+}
+
+impl<'a> Labels<'a> {
+    pub(crate) fn new(history: &'a History) -> Self {
+        let lengths = prefix_lengths(history);
+        let mut labels = vec![Vec::new(); history.commits.len()];
+        for reference in &history.refs {
+            if let Some(&index) = history.index.get(&reference.target) {
+                let name = reference
+                    .name
+                    .strip_prefix(b"refs/heads/")
+                    .or_else(|| reference.name.strip_prefix(b"refs/tags/"))
+                    .or_else(|| reference.name.strip_prefix(b"refs/remotes/"))
+                    .unwrap_or(&reference.name);
+                labels[index].push(name);
+            }
+        }
+
+        Self {
+            lengths,
+            names: labels,
+        }
+    }
+}
+
+pub(crate) fn write_row(
+    mut out: impl Write,
+    history: &History,
+    layout: &Layout,
+    row: &Row,
+    display: DisplayOptions,
+    labels: &Labels<'_>,
+) -> io::Result<()> {
+    for (lane, cell) in row.cells.iter().enumerate() {
+        let glyph = cell.glyph(display.ascii);
+        if display.color && !matches!(cell, Cell::Empty | Cell::Crossing | Cell::Horizontal) {
+            write!(out, "\x1b[{}m{}\x1b[0m", 31 + lane % 6, glyph)?;
+        } else {
+            write!(out, "{glyph}")?;
+        }
+    }
+    match row.kind {
+        RowKind::Commit(index) => {
+            let commit = &history.commits[index];
+            write!(out, " {}", &commit.id.as_str()[..labels.lengths[index]])?;
+            for &name in &labels.names[index] {
+                write!(out, " [{}]", safe_line(&String::from_utf8_lossy(name), 200))?;
+            }
+            write!(out, " {}", safe_line(&commit.subject, 400))?;
+        }
+        RowKind::Boundary => {
+            for (lane, cell) in row.cells.iter().enumerate() {
+                let Cell::Boundary(index) = cell else {
+                    continue;
+                };
+                let end = &layout.ends[*index];
+                let reason = match end.reason {
+                    BoundaryReason::Limit => "history limit",
+                    BoundaryReason::Shallow => "shallow history",
+                    BoundaryReason::Unavailable => "unavailable parent",
+                };
+                write!(out, " [lane {}: {reason}", lane + 1)?;
+                if let Some(target) = &end.target {
+                    write!(out, " {target}")?;
+                }
+                write!(out, "]")?;
+            }
+        }
+        RowKind::Connector => {}
+    }
+    Ok(())
 }
 
 fn prefix_lengths(history: &History) -> Vec<usize> {

@@ -104,3 +104,49 @@ with tempfile.TemporaryDirectory() as temp:
             if process.poll() is None:
                 process.kill()
                 process.wait()
+
+    subprocess.run(
+        ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+         "commit", "--allow-empty", "--no-gpg-sign", "-qm", "Second history row"],
+        cwd=temp, env=env, check=True,
+    )
+    master, slave = pty.openpty()
+    def resize(rows, columns):
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
+
+    def observe(expected):
+        captured = bytearray()
+        deadline = time.monotonic() + 5
+        while expected not in captured and time.monotonic() < deadline:
+            if select.select([master], [], [], 0.1)[0]:
+                captured.extend(os.read(master, 8192))
+        assert expected in captured, (expected, captured)
+
+    resize(40, 120)
+    process = subprocess.Popen(
+        [binary, "--path", temp], env=env, stdin=slave, stdout=slave, stderr=slave
+    )
+    try:
+        observe(b"\x1b[2;1H>")
+        os.write(master, b"\x1b[B")
+        observe(b"\x1b[3;1H>")
+        resize(15, 60)
+        process.send_signal(signal.SIGWINCH)
+        observe(b"\x1b[3;1H>")
+        resize(10, 40)
+        process.send_signal(signal.SIGWINCH)
+        observe(b"small")
+        resize(40, 120)
+        process.send_signal(signal.SIGWINCH)
+        observe(b"\x1b[3;1H>")
+        os.write(master, b"\x1b[<0;1;2M")
+        observe(b"\x1b[2;1H>")
+        os.write(master, b"q")
+        assert process.wait(timeout=5) == 0
+        print("keyboard and mouse selection, 120x40 → 60x15 → 40x10 → 120x40: PASS")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        os.close(master)
+        os.close(slave)
