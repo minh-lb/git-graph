@@ -9,7 +9,7 @@ use crate::{domain::Scope, error::Error, worker::Worker};
 fn replacing_load_cancels_active_and_coalesces_pending_requests() {
     let (started, seen) = mpsc::channel();
     let (unblock, blocked) = mpsc::channel();
-    let mut worker = Worker::new(move |scope, cancellation| {
+    let mut worker = Worker::new(move |scope: Scope, cancellation| {
         started.send(scope.clone()).unwrap();
         if scope == Scope::Head {
             blocked.recv_timeout(Duration::from_secs(2)).unwrap();

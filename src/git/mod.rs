@@ -1,3 +1,4 @@
+pub mod detail;
 pub mod process;
 pub mod repository;
 

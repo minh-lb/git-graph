@@ -107,20 +107,21 @@ with tempfile.TemporaryDirectory() as temp:
 
     subprocess.run(
         ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-         "commit", "--allow-empty", "--no-gpg-sign", "-qm", "Second history row"],
+         "commit", "--allow-empty", "--no-gpg-sign", "-qm", "Second history row",
+         "-m", "Đây là nội dung Unicode.\x1b[31m"],
         cwd=temp, env=env, check=True,
     )
     master, slave = pty.openpty()
     def resize(rows, columns):
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
 
-    def observe(expected):
+    def observe(*expected):
         captured = bytearray()
         deadline = time.monotonic() + 5
-        while expected not in captured and time.monotonic() < deadline:
+        while not all(needle in captured for needle in expected) and time.monotonic() < deadline:
             if select.select([master], [], [], 0.1)[0]:
                 captured.extend(os.read(master, 8192))
-        assert expected in captured, (expected, captured)
+        assert all(needle in captured for needle in expected), (expected, captured)
 
     resize(40, 120)
     process = subprocess.Popen(
@@ -128,6 +129,16 @@ with tempfile.TemporaryDirectory() as temp:
     )
     try:
         observe(b"\x1b[2;1H>")
+        tip = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=temp).strip()
+        os.write(master, b"\r")
+        observe(tip, b"Unicode.")
+        os.write(master, b"q")
+        observe(b"\x1b[2;1H>")
+        os.write(master, b"\r")
+        observe(b"Unicode.")
+        os.write(master, b"q")
+        observe(b"\x1b[2;1H>")
+        print("commit detail shows full object ID and Unicode body; q returns to graph: PASS")
         os.write(master, b"\x1b[B")
         observe(b"\x1b[3;1H>")
         resize(15, 60)
