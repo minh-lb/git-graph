@@ -1,4 +1,5 @@
 pub mod detail;
+pub mod diff;
 pub mod process;
 pub mod repository;
 

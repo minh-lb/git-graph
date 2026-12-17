@@ -244,3 +244,70 @@ fn scope_resolution_accepts_exact_non_utf8_branch_bytes() {
     let selected = history(cwd, Scope::Branch(reference.to_vec()), 5).unwrap();
     assert_eq!(selected.commits[0].subject, "Root");
 }
+
+#[test]
+fn diff_uses_root_and_first_parent_and_preserves_rename_paths() {
+    use git_graph::git::diff::{Base, changes, patch};
+    let repo = tempfile::tempdir().unwrap();
+    let cwd = repo.path();
+    git(cwd, &["init", "-q", "-b", "main"]);
+    std::fs::write(cwd.join("old name.txt"), "original\n").unwrap();
+    std::fs::write(cwd.join("binary"), [0xff, 0, 1]).unwrap();
+    git(cwd, &["add", "."]);
+    git(cwd, &["commit", "-qm", "Root"]);
+    git(cwd, &["branch", "side"]);
+    std::fs::write(cwd.join("main.txt"), "main\n").unwrap();
+    git(cwd, &["add", "."]);
+    git(cwd, &["commit", "-qm", "Main"]);
+    git(cwd, &["checkout", "-q", "side"]);
+    git(cwd, &["mv", "--", "old name.txt", "-new\tline\nname.txt"]);
+    git(cwd, &["commit", "-qm", "Rename"]);
+    git(cwd, &["checkout", "-q", "main"]);
+    git(cwd, &["merge", "-q", "--no-ff", "-m", "Merge", "side"]);
+
+    let history = history(cwd, Scope::Head, 10).unwrap();
+    let runner = GitRunner::resolve().unwrap();
+    let cancel = Cancellation::default();
+    let merge = &history.commits[0];
+    let base = Base::for_commit(&history, merge);
+    let files = changes(&runner, cwd, &merge.id, &base, &cancel).unwrap();
+    assert_eq!(files.len(), 1);
+    let rename = &files[0];
+    assert_eq!(rename.status, "R100");
+    assert_eq!(rename.old.as_deref(), Some(b"old name.txt".as_slice()));
+    assert_eq!(rename.path, b"-new\tline\nname.txt");
+    let content = patch(&runner, cwd, &merge.id, &base, rename, &cancel).unwrap();
+    assert!(content.text.contains("rename from old name.txt"));
+    assert!(content.text.contains("rename to"));
+    assert!(!content.truncated);
+
+    let root = history.commits.last().unwrap();
+    let files = changes(&runner, cwd, &root.id, &Base::Root, &cancel).unwrap();
+    assert!(files.iter().all(|file| file.status == "A"));
+    let binary = files.iter().find(|file| file.path == b"binary").unwrap();
+    assert!(
+        patch(&runner, cwd, &root.id, &Base::Root, binary, &cancel)
+            .unwrap()
+            .binary
+    );
+}
+
+#[test]
+fn real_patch_is_truncated_at_line_limit_without_cutting_a_line() {
+    use git_graph::git::diff::{Base, changes, patch};
+    let repo = tempfile::tempdir().unwrap();
+    let cwd = repo.path();
+    git(cwd, &["init", "-q", "-b", "main"]);
+    std::fs::write(cwd.join("large.txt"), "complete line\n".repeat(25_000)).unwrap();
+    git(cwd, &["add", "."]);
+    git(cwd, &["commit", "-qm", "Large"]);
+    let history = history(cwd, Scope::Head, 1).unwrap();
+    let id = &history.commits[0].id;
+    let runner = GitRunner::resolve().unwrap();
+    let cancel = Cancellation::default();
+    let files = changes(&runner, cwd, id, &Base::Root, &cancel).unwrap();
+    let result = patch(&runner, cwd, id, &Base::Root, &files[0], &cancel).unwrap();
+    assert!(result.truncated);
+    assert_eq!(result.text.lines().count(), 20_000);
+    assert!(result.text.ends_with("+complete line\n"));
+}
