@@ -43,6 +43,7 @@ impl Cancellation {
 pub enum Operation {
     RevParse,
     SymbolicRef,
+    ShowRef,
     Config,
     ForEachRef,
     Log,
@@ -57,6 +58,7 @@ impl Operation {
         match self {
             Self::RevParse => "rev-parse",
             Self::SymbolicRef => "symbolic-ref",
+            Self::ShowRef => "show-ref",
             Self::Config => "config",
             Self::ForEachRef => "for-each-ref",
             Self::Log => "log",
