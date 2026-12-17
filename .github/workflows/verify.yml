@@ -33,6 +33,16 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
 
+  msrv:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.85.0 --profile minimal
+      - run: cargo +1.85.0 test --locked --all-targets
+
   test:
     strategy:
       fail-fast: false
@@ -51,6 +61,7 @@ jobs:
           uname -sm
           cargo +stable test --locked --all-targets
           cargo +stable build --locked --release
+      - run: python3 scripts/check-git-framing.py
       - name: Smoke test the release binary outside the checkout
         run: |
           cd "$RUNNER_TEMP"
