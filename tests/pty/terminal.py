@@ -92,6 +92,36 @@ with tempfile.TemporaryDirectory() as temp:
         ["git", "fast-import", "--quiet"], cwd=temp, env=env,
         input=fast_import, check=True,
     )
+    for flags, no_color in [([], False), (["--no-color"], False), ([], True)]:
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        color_env = dict(env)
+        color_env.pop("NO_COLOR", None)
+        if no_color:
+            color_env["NO_COLOR"] = "1"
+        process = subprocess.Popen(
+            [binary, "--ascii", "--path", temp, *flags], env=color_env,
+            stdin=slave, stdout=slave, stderr=slave,
+        )
+        try:
+            captured = bytearray()
+            deadline = time.monotonic() + 5
+            while b"Fixture" not in captured and time.monotonic() < deadline:
+                if select.select([master], [], [], 0.1)[0]:
+                    captured.extend(os.read(master, 8192))
+            assert b"Fixture" in captured and b"*" in captured
+            colored = re.search(rb"\x1b\[(?:3[1-6]|38;5;[1-6])(?:;[0-9]+)*m", captured) is not None
+            assert colored == (not no_color and not flags), captured
+            os.write(master, b"q")
+            assert process.wait(timeout=5) == 0
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            os.close(master)
+            os.close(slave)
+    print("TUI ASCII graph and independent --no-color/NO_COLOR behavior: PASS")
+
     with subprocess.Popen(
         [binary, "--plain", "--branch", "long", "--limit", "1500", "--path", temp],
         env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -209,6 +239,11 @@ with tempfile.TemporaryDirectory() as temp:
         os.write(master, b"HEAD\r")
         observe(b"Second")
         print("branch picker filters, applies exact refs and returns to HEAD: PASS")
+        os.write(master, b"?")
+        observe_screen("git-graph help")
+        os.write(master, b"q")
+        observe_screen("Enter: detail")
+        print("contextual help opens and q returns to graph: PASS")
         os.write(master, b"/")
         observe_screen("Query:")
         os.write(master, b"fixture\r")
