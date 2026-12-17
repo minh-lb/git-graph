@@ -106,6 +106,9 @@ with tempfile.TemporaryDirectory() as temp:
                 process.kill()
                 process.wait()
 
+    (pathlib.Path(temp) / "alpha.txt").write_text("Visible diff content\n")
+    (pathlib.Path(temp) / "binary.dat").write_bytes(b"\0\xff")
+    subprocess.run(["git", "add", "--", "alpha.txt", "binary.dat"], cwd=temp, env=env, check=True)
     subprocess.run(
         ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
          "commit", "--allow-empty", "--no-gpg-sign", "-qm", "Second history row",
@@ -175,6 +178,15 @@ with tempfile.TemporaryDirectory() as temp:
         tip = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=temp).strip()
         os.write(master, b"\r")
         observe(tip, b"Unicode.")
+        os.write(master, b"d")
+        observe_screen("Base: first parent")
+        observe_screen("A alpha.txt")
+        os.write(master, b"\r")
+        observe_screen("+Visible diff content")
+        os.write(master, b"\t\x1b[B\r")
+        observe_screen("Binary file changed.")
+        os.write(master, b"q")
+        observe_screen("Commit details")
         os.write(master, b"q")
         observe(b"\x1b[2;1H>")
         os.write(master, b"\r")
@@ -182,6 +194,7 @@ with tempfile.TemporaryDirectory() as temp:
         os.write(master, b"q")
         observe(b"\x1b[2;1H>")
         print("commit detail shows full object ID and Unicode body; q returns to graph: PASS")
+        print("diff from detail shows first parent, text and binary patches and restores origin: PASS")
         os.write(master, b"b")
         observe(b"Enter: apply")
         subprocess.run(["git", "branch", "-D", "gone-now"], cwd=temp, env=env, check=True, stdout=subprocess.PIPE)

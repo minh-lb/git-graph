@@ -3,6 +3,9 @@ mod criteria;
 #[cfg(test)]
 mod criteria_tests;
 mod detail;
+mod diff_view;
+#[cfg(test)]
+mod diff_view_tests;
 pub mod domain;
 pub mod error;
 pub mod git;

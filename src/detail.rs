@@ -5,7 +5,7 @@ use crate::{
     plain::safe_line,
 };
 
-const CACHE_BYTES: usize = 16 * 1024 * 1024;
+const CACHE_BYTES: usize = 8 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 256;
 
 #[derive(Default)]
@@ -94,15 +94,15 @@ mod tests {
     #[test]
     fn evicts_least_recently_used_after_byte_budget_and_accounts_for_replacement() {
         let mut cache = DetailCache::default();
-        for n in 0..16 {
+        for n in 0..8 {
             cache.insert(id(n), "x".repeat(1024 * 1024));
         }
         assert!(cache.get(&id(0)).is_some());
-        cache.insert(id(16), "x".repeat(1024 * 1024));
+        cache.insert(id(8), "x".repeat(1024 * 1024));
         assert!(cache.get(&id(1)).is_none());
         assert!(cache.get(&id(0)).is_some());
         cache.insert(id(0), "updated".into());
         assert_eq!(cache.get(&id(0)).as_deref(), Some("updated"));
-        assert_eq!(cache.bytes, 15 * 1024 * 1024 + 7);
+        assert_eq!(cache.bytes, 7 * 1024 * 1024 + 7);
     }
 }
