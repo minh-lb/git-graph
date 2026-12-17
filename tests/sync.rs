@@ -243,7 +243,9 @@ fn sync_refuses_to_run_repository_filters_while_reading_status() {
         &f.local,
         &["config", "filter.sync-hook.smudge", "touch filter-ran; cat"],
     );
-    let err = sync::pull_ff_only(&runner, &f.local).unwrap_err();
+    let Err(err) = sync::pull_ff_only(&runner, &f.local) else {
+        panic!("expected Git to refuse the repository-local smudge filter");
+    };
     assert!(err.to_string().contains("worktree filters"), "{err}");
     assert!(!f.local.join("filter-ran").exists());
 }

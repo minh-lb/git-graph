@@ -48,10 +48,6 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy
       - run: npm ci --ignore-scripts
       - run: cargo +stable test --locked --all-targets
-        env:
-          # Disposable test repositories must not inherit runner-wide Git LFS filters.
-          GIT_CONFIG_NOSYSTEM: '1'
-          GIT_CONFIG_GLOBAL: /dev/null
       - name: Build the desktop installer
         shell: bash
         env:
