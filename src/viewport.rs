@@ -10,12 +10,18 @@ pub(crate) struct Viewport {
 
 impl Viewport {
     pub(crate) fn new(kinds: &[RowKind]) -> Self {
+        Self::filtered(kinds, &[])
+    }
+
+    pub(crate) fn filtered(kinds: &[RowKind], allowed: &[bool]) -> Self {
         Self {
             positions: kinds
                 .iter()
                 .enumerate()
                 .filter_map(|(row, kind)| match kind {
-                    RowKind::Commit(commit) => Some((row, *commit)),
+                    RowKind::Commit(commit) if allowed.get(*commit).copied().unwrap_or(true) => {
+                        Some((row, *commit))
+                    }
                     _ => None,
                 })
                 .collect(),

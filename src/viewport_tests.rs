@@ -51,3 +51,26 @@ fn empty_view_stays_unselected_on_any_input() {
     assert_eq!(view.selected(), None);
     assert_eq!(view.top(), 0);
 }
+
+#[test]
+fn filtering_keeps_row_coordinates_and_makes_nonmatches_unselectable() {
+    let kinds = [
+        RowKind::Commit(0),
+        RowKind::Connector,
+        RowKind::Commit(1),
+        RowKind::Commit(2),
+    ];
+    let mut view = Viewport::filtered(&kinds, &[true, false, true]);
+    view.resize(4);
+    view.click(2);
+    assert_eq!(view.selected(), Some(0));
+    view.offset_selection(1);
+    assert_eq!(view.selected(), Some(2));
+    view.click(0);
+    view.click(3);
+    assert_eq!(view.selected(), Some(2));
+    let mut empty = Viewport::filtered(&kinds, &[false, false, false]);
+    empty.resize(4);
+    empty.click(0);
+    assert_eq!(empty.selected(), None);
+}

@@ -1,4 +1,7 @@
 pub mod cli;
+mod criteria;
+#[cfg(test)]
+mod criteria_tests;
 mod detail;
 pub mod domain;
 pub mod error;

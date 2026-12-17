@@ -24,6 +24,7 @@ use ratatui::{
 
 use crate::{
     cli::DisplayOptions,
+    criteria::{Filter, Search, Text},
     detail::{self, DetailCache},
     domain::{BoundaryReason, Head, History, ObjectId, Scope},
     error::Error,
@@ -101,6 +102,9 @@ enum Action {
     Open,
     Back,
     Branches,
+    Search,
+    Filter,
+    Match(bool),
     Vertical(isize),
     Horizontal(i16),
     Page(isize),
@@ -116,6 +120,14 @@ fn translate(event: Event) -> Option<Action> {
             KeyCode::Char('q') if key.modifiers.is_empty() => Some(Action::Quit),
             KeyCode::Char('r') if key.modifiers.is_empty() => Some(Action::Reload),
             KeyCode::Char('b') if key.modifiers.is_empty() => Some(Action::Branches),
+            KeyCode::Char('/') => Some(Action::Search),
+            KeyCode::Char('f') if key.modifiers.is_empty() => Some(Action::Filter),
+            KeyCode::Char('n') if key.modifiers.is_empty() => Some(Action::Match(false)),
+            KeyCode::Char('N')
+                if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT =>
+            {
+                Some(Action::Match(true))
+            }
             KeyCode::Enter => Some(Action::Open),
             KeyCode::Esc => Some(Action::Back),
             KeyCode::Up | KeyCode::Char('k') => Some(Action::Vertical(-1)),
@@ -182,6 +194,12 @@ pub(crate) fn run(
         snapshot: None,
         detail: None,
         branches: None,
+        editor: None,
+        filter: Filter::default(),
+        query: String::new(),
+        hits: Search::default(),
+        eligibility: Vec::new(),
+        prefilter_selection: None,
         cache: DetailCache::default(),
         labels: None,
         header: String::new(),
@@ -248,6 +266,20 @@ pub(crate) fn run(
         }
         if event::poll(Duration::from_millis(50)).map_err(Error::Terminal)? {
             let input = event::read().map_err(Error::Terminal)?;
+            if screen.editor.is_some() {
+                if let Event::Key(key) = input {
+                    if key.kind != KeyEventKind::Release {
+                        if key.code == KeyCode::Char('c')
+                            && key.modifiers.contains(KeyModifiers::CONTROL)
+                        {
+                            return Err(Error::Cancelled);
+                        }
+                        screen.edit(key);
+                    }
+                }
+                redraw = true;
+                continue;
+            }
             if let Some(picker) = &mut screen.branches {
                 match input {
                     Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
@@ -327,6 +359,34 @@ pub(crate) fn run(
                     };
                     redraw = true;
                 }
+                Some(Action::Search | Action::Filter)
+                    if !loading_history && screen.snapshot.is_some() && screen.body_height > 0 =>
+                {
+                    screen.editor = if action == Some(Action::Search) {
+                        Some(Editor::Search(Text::new(&screen.query)))
+                    } else {
+                        let from = screen
+                            .filter
+                            .from
+                            .map(|date| date.to_string())
+                            .unwrap_or_default();
+                        let to = screen
+                            .filter
+                            .to
+                            .map(|date| date.to_string())
+                            .unwrap_or_default();
+                        Some(Editor::Filter {
+                            fields: [
+                                Text::new(&screen.filter.author),
+                                Text::new(&from),
+                                Text::new(&to),
+                            ],
+                            focus: 0,
+                            error: None,
+                        })
+                    };
+                    redraw = true;
+                }
                 Some(Action::Branches) if !loading_history && screen.body_height > 0 => {
                     if let Some(snapshot) = &screen.snapshot {
                         screen.branches =
@@ -384,10 +444,25 @@ fn header(history: &History, repository: &std::path::Path) -> String {
     )
 }
 
+enum Editor {
+    Search(Text),
+    Filter {
+        fields: [Text; 3],
+        focus: usize,
+        error: Option<&'static str>,
+    },
+}
+
 struct Screen {
     snapshot: Option<Snapshot>,
     detail: Option<DetailView>,
     branches: Option<Picker>,
+    editor: Option<Editor>,
+    filter: Filter,
+    query: String,
+    hits: Search,
+    eligibility: Vec<bool>,
+    prefilter_selection: Option<ObjectId>,
     cache: DetailCache,
     labels: Option<Labels>,
     header: String,
@@ -399,32 +474,115 @@ struct Screen {
 }
 
 impl Screen {
+    fn selected_id(&self) -> Option<ObjectId> {
+        let snapshot = self.snapshot.as_ref()?;
+        self.view
+            .selected()
+            .map(|index| snapshot.history.commits[index].id.clone())
+    }
+
     fn set(&mut self, snapshot: Snapshot) {
         let same_scope = self
             .snapshot
             .as_ref()
             .is_some_and(|old| old.history.scope == snapshot.history.scope);
-        let selected = self
-            .snapshot
-            .as_ref()
-            .filter(|_| same_scope)
-            .and_then(|old| {
-                self.view
-                    .selected()
-                    .map(|index| &old.history.commits[index].id)
-            });
-        let mut view = Viewport::new(&snapshot.rows.iter().map(|row| row.kind).collect::<Vec<_>>());
-        if let Some(index) = selected.and_then(|id| snapshot.history.index.get(id)) {
-            view.select_commit(*index);
-        }
-        self.view = view;
+        let selected = if same_scope { self.selected_id() } else { None };
         if !same_scope {
             self.horizontal = 0;
+            self.filter = Filter::default();
+            self.query.clear();
+            self.prefilter_selection = None;
         }
         self.cache = DetailCache::default();
         self.header = header(&snapshot.history, &snapshot.repository);
         self.labels = Some(Labels::new(&snapshot.history));
         self.snapshot = Some(snapshot);
+        self.rebuild_matches(selected.as_ref());
+    }
+
+    fn rebuild_matches(&mut self, selected: Option<&ObjectId>) {
+        if let Some(snapshot) = &self.snapshot {
+            self.eligibility = self.filter.eligibility(&snapshot.history);
+            self.hits = Search::build(&snapshot.history, &self.eligibility, &self.query);
+            let kinds = snapshot.rows.iter().map(|row| row.kind).collect::<Vec<_>>();
+            self.view = Viewport::filtered(&kinds, &self.eligibility);
+            if let Some(index) = selected.and_then(|id| snapshot.history.index.get(id)) {
+                self.view.select_commit(*index);
+            }
+        }
+    }
+
+    fn apply_filter(&mut self, filter: Filter) {
+        let current = self.selected_id();
+        if !self.filter.active() && filter.active() {
+            self.prefilter_selection = current.clone();
+        }
+        let desired = if filter.active() {
+            current
+        } else {
+            self.prefilter_selection.take().or(current)
+        };
+        self.filter = filter;
+        self.rebuild_matches(desired.as_ref());
+    }
+
+    fn apply_search(&mut self, query: &str) {
+        self.query = query.to_owned();
+        if let Some(snapshot) = &self.snapshot {
+            self.hits = Search::build(&snapshot.history, &self.eligibility, query);
+            let selected = self.view.selected();
+            if selected.is_none_or(|index| self.hits.rank(index).is_none()) {
+                if let Some(index) = self.hits.step(selected, false) {
+                    self.view.select_commit(index);
+                }
+            }
+        }
+    }
+
+    fn edit(&mut self, key: crossterm::event::KeyEvent) {
+        let Some(mut editor) = self.editor.take() else {
+            return;
+        };
+        if key.code == KeyCode::Esc {
+            return;
+        }
+        match &mut editor {
+            Editor::Search(text) => {
+                if key.code == KeyCode::Enter {
+                    self.apply_search(text.value());
+                    return;
+                }
+                text.edit(key);
+            }
+            Editor::Filter {
+                fields,
+                focus,
+                error,
+            } => match key.code {
+                KeyCode::Tab => *focus = (*focus + 1) % 5,
+                KeyCode::BackTab => *focus = (*focus + 4) % 5,
+                KeyCode::Enter if *focus == 3 => {
+                    match Filter::parse(fields[0].value(), fields[1].value(), fields[2].value()) {
+                        Ok(filter) => {
+                            self.apply_filter(filter);
+                            return;
+                        }
+                        Err(problem) => *error = Some(problem),
+                    }
+                }
+                KeyCode::Enter if *focus == 4 => {
+                    self.apply_filter(Filter::default());
+                    return;
+                }
+                KeyCode::Enter => *focus += 1,
+                _ if *focus < 3 => {
+                    fields[*focus].edit(key);
+                    *error = None;
+                }
+                _ => {}
+            },
+        }
+        self.editor = Some(editor);
     }
 
     fn open_detail(&mut self) -> Option<Query> {
@@ -451,6 +609,11 @@ impl Screen {
 
     fn apply(&mut self, action: Action) {
         match action {
+            Action::Match(back) => {
+                if let Some(index) = self.hits.step(self.view.selected(), back) {
+                    self.view.select_commit(index);
+                }
+            }
             Action::Vertical(delta) => self.view.offset_selection(delta),
             Action::Page(direction) => self
                 .view
@@ -469,7 +632,10 @@ impl Screen {
             let area = frame.area();
             self.body_height = 0;
             if area.width < 60 || area.height < 15 {
-                frame.render_widget(Paragraph::new("Terminal too small (minimum 60x15). q: quit"), area);
+                frame.render_widget(
+                    Paragraph::new("Terminal too small (minimum 60x15). q: quit"),
+                    area,
+                );
                 return;
             }
             let [header, body, status, footer] = Layout::vertical([
@@ -477,27 +643,98 @@ impl Screen {
                 Constraint::Fill(1),
                 Constraint::Length(1),
                 Constraint::Length(1),
-            ]).areas(area);
+            ])
+            .areas(area);
             self.body_height = body.height;
+            if let Some(editor) = &self.editor {
+                let lines = match editor {
+                    Editor::Search(text) => {
+                        frame.render_widget(Paragraph::new("Search loaded history"), header);
+                        frame.render_widget(
+                            Paragraph::new("Enter: apply · Esc: cancel · n/N: next/previous"),
+                            footer,
+                        );
+                        vec![Line::from(format!("Query: {}", text.display(true)))]
+                    }
+                    Editor::Filter {
+                        fields,
+                        focus,
+                        error,
+                    } => {
+                        frame.render_widget(Paragraph::new("Filter commits"), header);
+                        frame.render_widget(
+                            Paragraph::new(
+                                "Tab/Shift-Tab: focus · Enter: apply/clear · Esc: cancel",
+                            ),
+                            footer,
+                        );
+                        let names = ["Author name/email", "From (YYYY-MM-DD)", "To (YYYY-MM-DD)"];
+                        let mut lines = fields
+                            .iter()
+                            .enumerate()
+                            .map(|(index, value)| {
+                                let selected = index == *focus;
+                                let marker = if selected { '>' } else { ' ' };
+                                Line::from(format!(
+                                    "{marker} {}: {}",
+                                    names[index],
+                                    value.display(selected)
+                                ))
+                            })
+                            .collect::<Vec<_>>();
+                        lines.push(Line::from(if *focus == 3 { "> Apply" } else { "  Apply" }));
+                        lines.push(Line::from(if *focus == 4 { "> Clear" } else { "  Clear" }));
+                        if let Some(error) = error {
+                            lines.push(Line::from(*error));
+                        }
+                        lines
+                    }
+                };
+                frame.render_widget(Paragraph::new(lines), body);
+                return;
+            }
             if let Some(picker) = &self.branches {
-                frame.render_widget(Paragraph::new(format!("Branches · Filter: {}", safe_line(&picker.query, 120))), header);
-                let lines = picker.visible(usize::from(body.height)).map(|(selected, active, label)| {
-                    let cursor = if selected { '>' } else { ' ' };
-                    let current = if active { '*' } else { ' ' };
-                    Line::from(format!("{cursor} {current} {label}"))
-                }).collect::<Vec<_>>();
-                let content = if lines.is_empty() { Paragraph::new("No matching scopes.") } else { Paragraph::new(lines) };
+                frame.render_widget(
+                    Paragraph::new(format!(
+                        "Branches · Filter: {}",
+                        safe_line(&picker.query, 120)
+                    )),
+                    header,
+                );
+                let lines = picker
+                    .visible(usize::from(body.height))
+                    .map(|(selected, active, label)| {
+                        let cursor = if selected { '>' } else { ' ' };
+                        let current = if active { '*' } else { ' ' };
+                        Line::from(format!("{cursor} {current} {label}"))
+                    })
+                    .collect::<Vec<_>>();
+                let content = if lines.is_empty() {
+                    Paragraph::new("No matching scopes.")
+                } else {
+                    Paragraph::new(lines)
+                };
                 frame.render_widget(content, body);
-                frame.render_widget(Paragraph::new("Enter: apply · ↑↓: move · Esc: cancel · *: current"), footer);
+                frame.render_widget(
+                    Paragraph::new("Enter: apply · ↑↓: move · Esc: cancel · *: current"),
+                    footer,
+                );
                 return;
             }
             if let (Some(detail), Some(snapshot)) = (&mut self.detail, &self.snapshot) {
                 frame.render_widget(Paragraph::new("Commit details"), header);
-                frame.render_widget(Paragraph::new("Esc/q: graph · ↑↓: scroll · r: retry"), footer);
+                frame.render_widget(
+                    Paragraph::new("Esc/q: graph · ↑↓: scroll · r: retry"),
+                    footer,
+                );
                 let text = detail::text(&snapshot.history, detail.index, detail.message.as_deref());
                 let paragraph = Paragraph::new(text).wrap(Wrap { trim: false });
-                let max_scroll = paragraph.line_count(body.width).saturating_sub(usize::from(body.height));
-                detail.scroll = detail.scroll.min(u16::try_from(max_scroll).unwrap_or(u16::MAX));
+                let max_scroll = paragraph
+                    .line_count(body.width)
+                    .saturating_sub(usize::from(body.height));
+                detail.scroll = detail
+                    .scroll
+                    .min(u16::try_from(max_scroll).unwrap_or(u16::MAX));
                 frame.render_widget(paragraph.scroll((detail.scroll, 0)), body);
                 if let Some(error) = &detail.error {
                     frame.render_widget(Paragraph::new(format!("Detail failed: {error}")), status);
@@ -507,18 +744,50 @@ impl Screen {
                 return;
             }
             let (body, preview) = if area.width >= 100 && area.height >= 24 {
-                let [graph, preview] = Layout::horizontal([Constraint::Fill(1), Constraint::Length(30)]).areas(body);
+                let [graph, preview] =
+                    Layout::horizontal([Constraint::Fill(1), Constraint::Length(30)]).areas(body);
                 (graph, preview)
             } else {
-                let [graph, preview] = Layout::vertical([Constraint::Fill(1), Constraint::Length(3)]).areas(body);
+                let [graph, preview] =
+                    Layout::vertical([Constraint::Fill(1), Constraint::Length(3)]).areas(body);
                 (graph, preview)
             };
             self.body_height = body.height;
             self.view.resize(usize::from(body.height));
             frame.render_widget(Paragraph::new(self.header.as_str()), header);
-            frame.render_widget(Paragraph::new("q: quit · r: reload · b: branches · ↑↓: select · Enter: detail"), footer);
+            frame.render_widget(
+                Paragraph::new(
+                    "q: quit · r: reload · b: branches · /: search · f: filter · Enter: detail",
+                ),
+                footer,
+            );
             if self.snapshot.is_some() {
-                frame.render_widget(Paragraph::new(self.status.as_str()), status);
+                let criteria = if self.filter.active() && self.view.selected().is_none() {
+                    "No filter matches in loaded history".into()
+                } else if !self.query.is_empty() {
+                    format!(
+                        "Search {}/{} in loaded history",
+                        self.view
+                            .selected()
+                            .and_then(|index| self.hits.rank(index))
+                            .unwrap_or(0),
+                        self.hits.len()
+                    )
+                } else if self.filter.active() {
+                    format!(
+                        "Filter active: {}/{} commits",
+                        self.eligibility.iter().filter(|&&allows| allows).count(),
+                        self.eligibility.len()
+                    )
+                } else {
+                    String::new()
+                };
+                let summary = if self.status.is_empty() {
+                    criteria.as_str()
+                } else {
+                    &self.status
+                };
+                frame.render_widget(Paragraph::new(summary), status);
             }
             let (Some(snapshot), Some(labels)) = (&self.snapshot, &self.labels) else {
                 frame.render_widget(Paragraph::new(self.status.as_str()), body);
@@ -529,7 +798,8 @@ impl Screen {
             }
             if let Some(index) = self.view.selected() {
                 let commit = &snapshot.history.commits[index];
-                let summary = format!("{}
+                let summary = format!(
+                    "{}
 {} · {}",
                     safe_line(&commit.subject, 200),
                     safe_line(&commit.author, 100),
@@ -538,27 +808,64 @@ impl Screen {
                 frame.render_widget(Paragraph::new(summary).wrap(Wrap { trim: false }), preview);
             }
             let mut lines = Vec::new();
-            for row in snapshot.rows.iter().skip(self.view.top()).take(usize::from(body.height)) {
-                let selected = matches!(row.kind, RowKind::Commit(index) if self.view.selected() == Some(index));
+            for row in snapshot
+                .rows
+                .iter()
+                .skip(self.view.top())
+                .take(usize::from(body.height))
+            {
+                let (selected, matched, excluded) = match row.kind {
+                    RowKind::Commit(index) => (
+                        self.view.selected() == Some(index),
+                        self.hits.rank(index).is_some(),
+                        !self.eligibility.get(index).copied().unwrap_or(true),
+                    ),
+                    _ => (false, false, false),
+                };
                 let mut bytes = Vec::new();
-                if let Err(error) = write_row(&mut bytes, &snapshot.history, &snapshot.layout, row, self.display, labels) {
+                if let Err(error) = write_row(
+                    &mut bytes,
+                    &snapshot.history,
+                    &snapshot.layout,
+                    row,
+                    self.display,
+                    labels,
+                ) {
                     render_error = Some(error);
                     break;
                 }
-                lines.push((selected, Line::from(String::from_utf8_lossy(&bytes).into_owned())));
+                lines.push((
+                    selected,
+                    matched,
+                    excluded,
+                    Line::from(String::from_utf8_lossy(&bytes).into_owned()),
+                ));
             }
             let line_width = body.width - 2;
-            let max_width = lines.iter().map(|(_, line)| line.width()).max().unwrap_or(0);
+            let max_width = lines
+                .iter()
+                .map(|(_, _, _, line)| line.width())
+                .max()
+                .unwrap_or(0);
             let max_scroll = max_width.saturating_sub(usize::from(line_width));
-            self.horizontal = self.horizontal.min(u16::try_from(max_scroll).unwrap_or(u16::MAX));
-            for (y, (selected, line)) in lines.into_iter().enumerate() {
+            self.horizontal = self
+                .horizontal
+                .min(u16::try_from(max_scroll).unwrap_or(u16::MAX));
+            for (y, (selected, matched, excluded, line)) in lines.into_iter().enumerate() {
                 let y = body.y + y as u16;
-                if selected {
-                    frame.render_widget(Paragraph::new(">"), Rect::new(body.x, y, 2, 1));
-                }
+                let marker = match (selected, matched, excluded) {
+                    (true, true, _) => ">*",
+                    (true, false, _) => ">",
+                    (_, true, _) => "*",
+                    (_, _, true) => ".",
+                    _ => " ",
+                };
+                frame.render_widget(Paragraph::new(marker), Rect::new(body.x, y, 2, 1));
                 let mut paragraph = Paragraph::new(line).scroll((0, self.horizontal));
                 if selected {
                     paragraph = paragraph.style(Style::new().add_modifier(Modifier::REVERSED));
+                } else if excluded {
+                    paragraph = paragraph.style(Style::new().add_modifier(Modifier::DIM));
                 }
                 frame.render_widget(paragraph, Rect::new(body.x + 2, y, line_width, 1));
             }
