@@ -20,6 +20,12 @@ There is no public installer release yet. Release distribution on macOS requires
 
 The app reads up to 500 commits per view. It does not modify repositories, access remotes, or send telemetry. Partial/promisor repositories are not supported.
 
+## Video guide
+
+[![Git Graph desktop preview](docs/demo/desktop-preview.webp)](docs/demo/desktop-walkthrough.mp4?raw=true)
+
+[Watch or download the walkthrough](docs/demo/desktop-walkthrough.mp4?raw=true). It shows the history graph, a merge diff, search and branch navigation. The clip uses a synthetic repository in the UI test, not a native installation.
+
 ## Build from source
 
 Install current stable [Rust](https://rustup.rs/), Node.js 22 or newer and the [Tauri desktop prerequisites](https://v2.tauri.app/start/prerequisites/).

@@ -63,7 +63,7 @@ jobs:
           test -n "$package"
           dpkg-deb -I "$package"
           sudo apt-get install -y "$PWD/$package"
-          xvfb-run -a bash scripts/smoke-linux.sh /usr/bin/git-graph
+          xvfb-run -a dbus-run-session -- bash scripts/smoke-linux.sh /usr/bin/git-graph-desktop
       - name: Check the macOS disk image and app structure
         if: runner.os == 'macOS'
         shell: bash
@@ -75,9 +75,9 @@ jobs:
           mount=$(mktemp -d)
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$package"
           trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
-          test -x "$mount/Git Graph.app/Contents/MacOS/git-graph"
+          test -x "$mount/Git Graph.app/Contents/MacOS/git-graph-desktop"
           plutil -lint "$mount/Git Graph.app/Contents/Info.plist"
-          file "$mount/Git Graph.app/Contents/MacOS/git-graph"
+          file "$mount/Git Graph.app/Contents/MacOS/git-graph-desktop"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ github.event.repository.private == true }}
         with:

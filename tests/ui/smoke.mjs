@@ -23,7 +23,7 @@ let context;
 try {
   browser = await chromium.launch({ executablePath: process.env.GIT_GRAPH_CHROMIUM || undefined });
   context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...(capture && { recordVideo: { dir: temp, size: { width: 1280, height: 800 } } }) });
-  await context.addInitScript(() => {
+  await context.addInitScript(({ capture }) => {
     const make = (n, subject, author, date, parents = []) => ({
       id: String(n).padEnd(40, 'a'), subject, author, date, parents,
       email: 'dev@example.invalid', authored: date + 'T09:00:00+07:00', committed: date + 'T09:00:00+07:00',
@@ -33,7 +33,7 @@ try {
     const docs = make(3, 'Document keyboard shortcuts', 'Lê Minh', '2026-12-13', [initial.id]);
     const merge = make(4, 'Merge feature/csv-export', 'Lê Minh', '2026-12-15', [docs.id, refine.id]);
     const release = make(5, 'Prepare the desktop preview', 'Hà Nguyễn', '2026-12-16', [merge.id]);
-    const guard = make(6, '<img src=x onerror=alert(1)> is a commit message', 'Lê Minh', '2026-12-17', [release.id]);
+    const guard = make(6, capture ? 'Polish the repository picker' : '<img src=x onerror=alert(1)> is a commit message', 'Lê Minh', '2026-12-17', [release.id]);
     const full = [guard, release, merge, docs, refine, initial];
     const refs = [
       { name: 'main', kind: 'branch', target: guard.id },
@@ -82,7 +82,7 @@ try {
       };
       throw new Error('unknown command ' + command);
     } } };
-  });
+  }, { capture });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   const errors = [];
@@ -91,13 +91,13 @@ try {
   await page.goto('http://127.0.0.1:' + server.address().port);
   await page.getByRole('heading', { name: 'Explore your Git history' }).waitFor();
   const open = page.getByRole('button', { name: 'Open a folder…' });
+  await pause();
   await open.click(); // cancelled picker leaves the welcome state intact
   await open.click(); // invalid folder retains the previous view
   await page.getByText('not a Git repository').waitFor();
-  await pause();
   await open.click();
   await page.getByRole('heading', { name: 'git-graph-demo' }).waitFor();
-  await page.getByText('<img src=x onerror=alert(1)> is a commit message', { exact: true }).first().waitFor();
+  if (!capture) await page.getByText('<img src=x onerror=alert(1)> is a commit message', { exact: true }).first().waitFor();
   assert.equal(await page.locator('img[src="x"]').count(), 0);
   assert.equal(await page.locator('#history tr.commit').count(), 6);
   assert.equal(await page.locator('#history tr.connector').count(), 2);
@@ -135,6 +135,7 @@ try {
   assert.deepEqual(errors, []);
   if (capture) {
     const output = process.env.GIT_GRAPH_CAPTURE_DIR || 'test-results';
+    await pause();
     await page.screenshot({ path: join(output, 'desktop-preview.png') });
     const video = page.video();
     await context.close();

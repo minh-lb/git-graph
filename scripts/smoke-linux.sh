@@ -11,9 +11,19 @@ cleanup() {
 trap cleanup EXIT
 "$app" >"$work/app.log" 2>&1 &
 pid=$!
-if ! timeout 25s xdotool search --sync --onlyvisible --name '^Git Graph$' >/dev/null; then
+if ! window=$(timeout 25s xdotool search --sync --onlyvisible --name '^Git Graph$' | head -n 1); then
   cat "$work/app.log" >&2
   exit 1
 fi
 kill -0 "$pid"
-echo "Desktop window mapped successfully."
+# Opening the modal also checks that the embedded modules load and can
+# invoke the native Tauri command, not merely that a blank window exists.
+xdotool windowfocus --sync "$window"
+sleep 2
+xdotool key --clearmodifiers ctrl+o
+if ! timeout 15s xdotool search --sync --onlyvisible --name '^Open a Git repository$' >/dev/null; then
+  cat "$work/app.log" >&2
+  exit 1
+fi
+xdotool key --clearmodifiers Escape
+echo "Desktop window and native folder picker opened successfully."
