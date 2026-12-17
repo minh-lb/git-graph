@@ -131,6 +131,13 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
             )?;
             return crate::terminal::run(&String::from_utf8_lossy(&preview), &cancellation);
         }
+        // Git has been reaped and plain output owns no terminal state. Exit
+        // immediately on SIGINT even when a downstream consumer blocks write.
+        signal_hook::flag::register_conditional_shutdown(
+            signal_hook::consts::SIGINT,
+            i32::from(Exit::Interrupted as u8),
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        )?;
         if cancellation.is_cancelled() {
             return Err(Error::Cancelled);
         }

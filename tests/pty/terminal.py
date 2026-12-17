@@ -48,7 +48,10 @@ with tempfile.TemporaryDirectory() as temp:
             else:
                 raise AssertionError(f"PTY did not finish: {captured!r}")
             assert sent and process.returncode == expected, (process.returncode, captured)
-            for sequence in [b"\x1b[?1049h", b"\x1b[?1049l", b"\x1b[?25l", b"\x1b[?25h"]:
+            for sequence in [
+                b"\x1b[?1049h", b"\x1b[?1049l", b"\x1b[?25l", b"\x1b[?25h",
+                b"\x1b[?1000h", b"\x1b[?1000l",
+            ]:
                 assert sequence in captured, (sequence, captured)
             assert termios.tcgetattr(slave) == original
             print(f"terminal cleanup: key={key!r}, status={expected} PASS")
@@ -74,3 +77,30 @@ with tempfile.TemporaryDirectory() as temp:
     finally:
         os.close(master)
         os.close(slave)
+
+    # Fill a pipe with far more than its buffer, and deliberately never read it.
+    # SIGINT must end plain output even if a write would otherwise block.
+    fast_import = bytearray()
+    for index in range(1500):
+        message = ("Commit " + str(index) + " " + "x" * 375).encode()
+        fast_import.extend(
+            b"commit refs/heads/long\ncommitter Fixture <fixture@example.invalid> "
+            b"1797480000 +0000\ndata " + str(len(message)).encode() + b"\n" + message + b"\n\n"
+        )
+    subprocess.run(
+        ["git", "fast-import", "--quiet"], cwd=temp, env=env,
+        input=fast_import, check=True,
+    )
+    with subprocess.Popen(
+        [binary, "--plain", "--branch", "long", "--limit", "1500", "--path", temp],
+        env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ) as process:
+        try:
+            assert select.select([process.stdout], [], [], 10)[0]
+            process.send_signal(signal.SIGINT)
+            assert process.wait(timeout=5) == 130
+            print("interrupt while plain output has an undrained pipe: PASS")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
