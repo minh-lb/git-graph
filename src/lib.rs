@@ -10,6 +10,7 @@ pub mod domain;
 pub mod error;
 pub mod git;
 pub mod graph;
+mod history_table;
 pub mod plain;
 mod scope;
 #[cfg(test)]

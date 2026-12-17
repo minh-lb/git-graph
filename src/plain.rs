@@ -51,6 +51,28 @@ impl Labels {
         }
         Self { lengths, refs }
     }
+
+    pub(crate) fn hash<'a>(&self, index: usize, id: &'a crate::domain::ObjectId) -> &'a str {
+        &id.as_str()[..self.lengths[index]]
+    }
+
+    pub(crate) fn references<'a>(
+        &'a self,
+        history: &'a History,
+        index: usize,
+    ) -> impl ExactSizeIterator<Item = (&'a crate::domain::RefKind, std::borrow::Cow<'a, str>)>
+    {
+        self.refs[index].iter().map(|&offset| {
+            let reference = &history.refs[offset];
+            let full = &reference.name;
+            let name = full
+                .strip_prefix(b"refs/heads/")
+                .or_else(|| full.strip_prefix(b"refs/tags/"))
+                .or_else(|| full.strip_prefix(b"refs/remotes/"))
+                .unwrap_or(full);
+            (&reference.kind, String::from_utf8_lossy(name))
+        })
+    }
 }
 
 pub(crate) fn write_row(
@@ -72,15 +94,9 @@ pub(crate) fn write_row(
     match row.kind {
         RowKind::Commit(index) => {
             let commit = &history.commits[index];
-            write!(out, " {}", &commit.id.as_str()[..labels.lengths[index]])?;
-            for &offset in &labels.refs[index] {
-                let full = &history.refs[offset].name;
-                let name = full
-                    .strip_prefix(b"refs/heads/")
-                    .or_else(|| full.strip_prefix(b"refs/tags/"))
-                    .or_else(|| full.strip_prefix(b"refs/remotes/"))
-                    .unwrap_or(full);
-                write!(out, " [{}]", safe_line(&String::from_utf8_lossy(name), 200))?;
+            write!(out, " {}", labels.hash(index, &commit.id))?;
+            for (_, name) in labels.references(history, index) {
+                write!(out, " [{}]", safe_line(&name, 200))?;
             }
             write!(out, " {}", safe_line(&commit.subject, 400))?;
         }

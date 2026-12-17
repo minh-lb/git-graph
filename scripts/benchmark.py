@@ -9,6 +9,7 @@ import os
 import pathlib
 import platform
 import pty
+import re
 import select
 import statistics
 import struct
@@ -105,9 +106,9 @@ def terminal(binary, repo, count, keys=0):
     def wait_for(marker):
         deadline = time.monotonic() + 15
         while True:
-            position = pending.find(marker)
-            if position >= 0:
-                del pending[: position + len(marker)]
+            match = marker.search(pending)
+            if match is not None:
+                del pending[:match.end()]
                 return
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not select.select([master], [], [], remaining)[0]:
@@ -123,8 +124,9 @@ def terminal(binary, repo, count, keys=0):
         process = subprocess.Popen(
             args_for(binary, repo, count), stdin=slave, stdout=slave, stderr=slave
         )
-        wait_for(b"\x1b[2;1H>")
-        wait_for(b"\x1b[?25l")
+        select_marker = lambda row: re.compile(rb"\x1b\[" + str(row).encode() + rb";1H(?:\x1b\[[0-9;]*m)*>")
+        wait_for(select_marker(2))
+        wait_for(re.compile(re.escape(b"\x1b[?25l")))
         elapsed = (time.perf_counter() - start) * 1000
         navigation = []
         for index in range(keys):
@@ -132,7 +134,7 @@ def terminal(binary, repo, count, keys=0):
             pending.clear()
             start = time.perf_counter()
             os.write(master, b"\x1b[B" if down else b"\x1b[A")
-            wait_for(b"\x1b[3;1H>" if down else b"\x1b[2;1H>")
+            wait_for(select_marker(3 if down else 2))
             navigation.append((time.perf_counter() - start) * 1000)
         rss = pathlib.Path(f"/proc/{process.pid}/status").read_text().splitlines()
         peak = int(next(line.split()[1] for line in rss if line.startswith("VmHWM:")))

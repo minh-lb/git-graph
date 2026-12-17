@@ -1,4 +1,5 @@
 """Exercise the actual binary in a Unix PTY: python3 tests/pty/terminal.py BINARY."""
+import codecs
 import fcntl
 import os
 import pathlib
@@ -154,10 +155,15 @@ with tempfile.TemporaryDirectory() as temp:
     cells, cursor = {}, [0, 0]
     csi = re.compile(r"\x1b\[([0-?]*)([ -/]*)([@-~])")
 
+    partial_csi = re.compile(r"\x1b(?:\[[0-?]*[ -/]*)?\Z")
+    utf8 = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    trailing = [""]
+
     def apply_screen(data):
         # Ratatui emits incremental cursor moves, so a full status need
         # not occur contiguously in the raw bytes after a one-cell update.
-        text = data.decode("utf-8", errors="replace")
+        text = trailing[0] + utf8.decode(data)
+        trailing[0] = ""
         offset = 0
         while offset < len(text):
             match = csi.match(text, offset)
@@ -170,6 +176,9 @@ with tempfile.TemporaryDirectory() as temp:
                     cells.clear()
                 offset = match.end()
             else:
+                if text[offset] == "\x1b" and partial_csi.fullmatch(text, offset):
+                    trailing[0] = text[offset:]
+                    break
                 ch = text[offset]
                 if ch.isprintable():
                     cells[tuple(cursor)] = ch
@@ -180,7 +189,9 @@ with tempfile.TemporaryDirectory() as temp:
         if not select.select([master], [], [], timeout)[0]:
             return b""
         data = os.read(master, 8192)
-        apply_screen(data)
+        # Exercise split escape sequences and UTF-8 even on a PTY that returns one big chunk.
+        for i in range(0, len(data), 7):
+            apply_screen(data[i:i + 7])
         return data
 
     def observe(*expected):
@@ -189,6 +200,14 @@ with tempfile.TemporaryDirectory() as temp:
         while not all(needle in captured for needle in expected) and time.monotonic() < deadline:
             captured.extend(read_chunk(0.1))
         assert all(needle in captured for needle in expected), (expected, captured)
+
+    def observe_marker(row):
+        marker = re.compile(rb"\x1b\[" + str(row).encode() + rb";1H(?:\x1b\[[0-9;]*m)*>")
+        captured = bytearray()
+        deadline = time.monotonic() + 5
+        while not marker.search(captured) and time.monotonic() < deadline:
+            captured.extend(read_chunk(0.1))
+        assert marker.search(captured), (row, captured)
 
     def observe_screen(expected):
         deadline = time.monotonic() + 5
@@ -204,7 +223,13 @@ with tempfile.TemporaryDirectory() as temp:
         [binary, "--path", temp], env=env, stdin=slave, stdout=slave, stderr=slave
     )
     try:
-        observe(b"\x1b[2;1H>")
+        observe_marker(2)
+        observe_screen("Graph")
+        observe_screen("Commit message")
+        observe_screen("Author")
+        observe_screen("Date")
+        observe_screen("Hash")
+        observe_screen("Selected commit")
         tip = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=temp).strip()
         os.write(master, b"\r")
         observe(tip, b"Unicode.")
@@ -218,11 +243,11 @@ with tempfile.TemporaryDirectory() as temp:
         os.write(master, b"q")
         observe_screen("Commit details")
         os.write(master, b"q")
-        observe(b"\x1b[2;1H>")
+        observe_marker(2)
         os.write(master, b"\r")
         observe(b"Unicode.")
         os.write(master, b"q")
-        observe(b"\x1b[2;1H>")
+        observe_marker(2)
         print("commit detail shows full object ID and Unicode body; q returns to graph: PASS")
         print("diff from detail shows first parent, text and binary patches and restores origin: PASS")
         os.write(master, b"b")
@@ -274,20 +299,20 @@ with tempfile.TemporaryDirectory() as temp:
         observe_screen("Enter: detail")
         print("literal search wraps, no match keeps app open, invalid date/clear filter: PASS")
         os.write(master, b"\x1b[H")
-        observe(b"\x1b[2;1H>")
+        observe_marker(2)
         os.write(master, b"\x1b[B")
-        observe(b"\x1b[3;1H>")
+        observe_marker(3)
         resize(15, 60)
         process.send_signal(signal.SIGWINCH)
-        observe(b"\x1b[3;1H>")
+        observe_marker(3)
         resize(10, 40)
         process.send_signal(signal.SIGWINCH)
         observe(b"small")
         resize(40, 120)
         process.send_signal(signal.SIGWINCH)
-        observe(b"\x1b[3;1H>")
+        observe_marker(3)
         os.write(master, b"\x1b[<0;1;2M")
-        observe(b"\x1b[2;1H>")
+        observe_marker(2)
         subprocess.run(
             ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
              "commit", "--allow-empty", "--no-gpg-sign", "-qm", "Reloaded history"],
@@ -298,7 +323,7 @@ with tempfile.TemporaryDirectory() as temp:
         # Retain the same selected commit, which moved down after the reload.
         resize(25, 80)
         process.send_signal(signal.SIGWINCH)
-        observe(b"\x1b[3;1H>")
+        observe_marker(3)
         git_dir = pathlib.Path(temp) / ".git"
         parked = pathlib.Path(temp) / "parked"
         git_dir.rename(parked)
@@ -306,7 +331,7 @@ with tempfile.TemporaryDirectory() as temp:
             os.write(master, b"r")
             observe(b"failed;")
             os.write(master, b"\x1b[A")
-            observe(b"\x1b[2;1H>")
+            observe_marker(2)
         finally:
             parked.rename(git_dir)
         os.write(master, b"q")
