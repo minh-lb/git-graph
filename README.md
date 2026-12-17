@@ -13,6 +13,8 @@ cargo build --locked --release
 
 Use the explicit binary path to run this build. Other projects also distribute an executable named `git-graph`.
 
+For private native archives and checksum validation, see the [installation guide](docs/install.md).
+
 ## Documentation
 
 | Document | Purpose |
