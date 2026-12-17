@@ -30,6 +30,16 @@ impl Viewport {
         self.positions.get(self.selected).map(|&(_, commit)| commit)
     }
 
+    pub(crate) fn select_commit(&mut self, commit: usize) {
+        if let Ok(index) = self
+            .positions
+            .binary_search_by_key(&commit, |&(_, item)| item)
+        {
+            self.selected = index;
+            self.reveal();
+        }
+    }
+
     pub(crate) fn top(&self) -> usize {
         self.top
     }
