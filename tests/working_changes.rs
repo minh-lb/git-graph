@@ -167,6 +167,10 @@ fn deleted_and_raw_name_paths_stage_exactly_and_respect_an_external_index_lock()
     git(path, &["add", "deleted"]);
     git(path, &["commit", "-m", "Initial"]);
     fs::remove_file(path.join("deleted")).unwrap();
+    // APFS accepts newlines and Unicode in names but rejects invalid UTF-8.
+    #[cfg(target_os = "macos")]
+    let odd = std::ffi::OsStr::new("--odd-🧪\nfile");
+    #[cfg(not(target_os = "macos"))]
     let odd = std::ffi::OsStr::from_bytes(b"--odd-\xff\nfile");
     fs::write(path.join(odd), "only this file\n").unwrap();
     let tree = read(&runner, path).unwrap();
