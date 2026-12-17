@@ -1,0 +1,7 @@
+[package]
+name = "git-graph"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Read-only terminal explorer for Git history"
+publish = false
