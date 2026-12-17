@@ -57,7 +57,7 @@ pub struct DisplayOptions {
 impl Args {
     pub fn scope(&self) -> Scope {
         if let Some(branch) = &self.branch {
-            Scope::Branch(branch.clone())
+            Scope::Branch(branch.as_bytes().to_vec())
         } else if self.all {
             Scope::All
         } else {

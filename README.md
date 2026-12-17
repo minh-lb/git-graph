@@ -2,7 +2,7 @@
 
 A native Rust command-line Git history explorer for macOS and Ubuntu. Interactive terminal graph, commit details, file diffs, branch navigation, search and filters. Read-only and offline.
 
-**Status:** Plain and interactive history views are available. In the interactive view, use the arrow keys or mouse to select commits, `Page Up`/`Page Down` to navigate, `r` to reload local history, and `q` to exit. Press `Enter` to view a commit’s full details and `Esc` to return to the graph. Search and diffs are not yet implemented.
+**Status:** Plain and interactive history views are available. In the interactive view, use the arrow keys or mouse to select commits, `Page Up`/`Page Down` to navigate, `r` to reload local history, and `q` to exit. Press `Enter` to view a commit’s full details and `Esc` to return to the graph. Press `b` to switch between HEAD, all refs, and a local or remote branch. Search and diffs are not yet implemented.
 
 ```sh
 cargo build --locked --release

@@ -50,7 +50,7 @@ impl fmt::Display for ObjectId {
 pub enum Scope {
     Head,
     All,
-    Branch(String),
+    Branch(Vec<u8>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
