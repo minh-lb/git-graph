@@ -9,3 +9,4 @@ publish = false
 [dependencies]
 clap = { version = "=4.5.40", features = ["derive"] }
 thiserror = "=2.0.12"
+rustix = { version = "=0.38.44", features = ["fs", "process"] }

@@ -1,0 +1,442 @@
+use std::{
+    ffi::{OsStr, OsString},
+    io::{self, Read, Write},
+    os::{fd::AsFd, unix::process::CommandExt},
+    path::{Path, PathBuf},
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use rustix::{
+    fs::{Access, OFlags, access, fcntl_getfl, fcntl_setfl},
+    process::{Pid, Signal, kill_process_group},
+};
+
+use crate::error::Error;
+
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+const STDERR_LIMIT: usize = 64 * 1024;
+const IDLE_DELAY: Duration = Duration::from_millis(5);
+const PIPE_CHUNK: usize = 8192;
+
+#[derive(Debug, Clone, Default)]
+pub struct Cancellation(Arc<AtomicBool>);
+
+impl Cancellation {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// The read-only verbs used by the Git adapter. Callers supply typed, validated
+/// arguments and choose a cap appropriate for the parsed output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    RevParse,
+    SymbolicRef,
+    Config,
+    ForEachRef,
+    Log,
+    CatFile,
+    Show,
+    DiffTree,
+    Diff,
+}
+
+impl Operation {
+    fn name(self) -> &'static str {
+        match self {
+            Self::RevParse => "rev-parse",
+            Self::SymbolicRef => "symbolic-ref",
+            Self::Config => "config",
+            Self::ForEachRef => "for-each-ref",
+            Self::Log => "log",
+            Self::CatFile => "cat-file",
+            Self::Show => "show",
+            Self::DiffTree => "diff-tree",
+            Self::Diff => "diff",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Output {
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub status: ExitStatus,
+}
+
+impl Output {
+    pub fn require_success(self, operation: Operation) -> Result<Self, Error> {
+        if self.status.success() {
+            Ok(self)
+        } else {
+            Err(Error::GitFailure {
+                operation: operation.name(),
+                status: self.status.code(),
+                diagnostic: diagnostic(&self.stderr),
+            })
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct GitRunner {
+    executable: PathBuf,
+}
+
+impl GitRunner {
+    pub fn resolve() -> Result<Self, Error> {
+        let cwd = std::env::current_dir()?;
+        let path = std::env::var_os("PATH").ok_or(Error::GitMissing)?;
+        std::env::split_paths(&path)
+            .map(|dir| cwd.join(dir).join("git"))
+            .find(|path| path.is_file() && access(path, Access::EXEC_OK).is_ok())
+            .map(|executable| Self { executable })
+            .ok_or(Error::GitMissing)
+    }
+
+    pub fn run(
+        &self,
+        directory: &Path,
+        operation: Operation,
+        args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+        input: &[u8],
+        stdout_limit: usize,
+        cancellation: &Cancellation,
+    ) -> Result<Output, Error> {
+        let mut command = Command::new(&self.executable);
+        command
+            .current_dir(directory)
+            .args([
+                "--no-pager",
+                "--literal-pathspecs",
+                "-c",
+                "core.fsmonitor=false",
+            ])
+            .arg(operation.name())
+            .args(args);
+        isolate(&mut command, std::env::vars_os().map(|(key, _)| key));
+        execute(command, input, stdout_limit, DEFAULT_TIMEOUT, cancellation)
+    }
+}
+
+fn isolate(command: &mut Command, keys: impl IntoIterator<Item = OsString>) {
+    // Unlike env_clear, keep HOME so Git still applies legitimate system and
+    // user configuration, including ownership and safe.directory checks.
+    for key in keys {
+        if key.as_encoded_bytes().starts_with(b"GIT_") {
+            command.env_remove(key);
+        }
+    }
+    command.envs([
+        ("GIT_TERMINAL_PROMPT", "0"),
+        ("GIT_OPTIONAL_LOCKS", "0"),
+        ("GIT_NO_REPLACE_OBJECTS", "1"),
+        ("GIT_NO_LAZY_FETCH", "1"),
+        ("GIT_ALLOW_PROTOCOL", ""),
+        ("LC_ALL", "C"),
+    ]);
+}
+
+fn nonblocking(fd: impl AsFd) -> io::Result<()> {
+    let flags = fcntl_getfl(&fd).map_err(io::Error::from)?;
+    fcntl_setfl(fd, flags | OFlags::NONBLOCK).map_err(io::Error::from)
+}
+
+/// The process group is created at spawn. It is killed while the leader is
+/// unreaped, so descendants retaining pipe descriptors do not block cleanup.
+struct Running(Option<Child>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            if let Ok(raw) = i32::try_from(child.id()) {
+                if let Some(pid) = Pid::from_raw(raw) {
+                    let _ = kill_process_group(pid, Signal::Kill);
+                }
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn execute(
+    mut command: Command,
+    mut input: &[u8],
+    stdout_limit: usize,
+    timeout: Duration,
+    cancellation: &Cancellation,
+) -> Result<Output, Error> {
+    if cancellation.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
+    let start = Instant::now();
+    let child = command
+        .process_group(0)
+        .stdin(if input.is_empty() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut running = Running(Some(child));
+    let child = running.0.as_mut().expect("spawned child");
+    let mut stdin = child.stdin.take();
+    let mut stdout = child.stdout.take();
+    let mut stderr = child.stderr.take();
+    if let Some(pipe) = stdin.as_ref() {
+        nonblocking(pipe)?;
+    }
+    if let Some(pipe) = stdout.as_ref() {
+        nonblocking(pipe)?;
+    }
+    if let Some(pipe) = stderr.as_ref() {
+        nonblocking(pipe)?;
+    }
+
+    let mut output = Vec::new();
+    let mut diagnostics = Vec::new();
+    loop {
+        if cancellation.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if start.elapsed() >= timeout {
+            return Err(Error::Timeout);
+        }
+        let mut progressed = drain(&mut stdout, &mut output, stdout_limit, "Git stdout")?;
+        progressed |= drain(&mut stderr, &mut diagnostics, STDERR_LIMIT, "Git stderr")?;
+        if let Some(pipe) = stdin.as_mut() {
+            match pipe.write(&input[..input.len().min(PIPE_CHUNK)]) {
+                Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero).into()),
+                Ok(n) => {
+                    input = &input[n..];
+                    progressed = true;
+                    if input.is_empty() {
+                        stdin = None;
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {
+                    stdin = None;
+                }
+                Err(e) if transient(&e) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+
+        if stdout.is_none() && stderr.is_none() && stdin.is_none() {
+            // Do not reap earlier: a descendant may still hold a pipe open.
+            if let Some(status) = child.try_wait()? {
+                running.0 = None;
+                return Ok(Output {
+                    stdout: output,
+                    stderr: diagnostics,
+                    status,
+                });
+            }
+        }
+        if !progressed {
+            thread::sleep(IDLE_DELAY.min(timeout.saturating_sub(start.elapsed())));
+        }
+    }
+}
+
+fn drain(
+    pipe: &mut Option<impl Read>,
+    output: &mut Vec<u8>,
+    limit: usize,
+    label: &'static str,
+) -> Result<bool, Error> {
+    let Some(reader) = pipe.as_mut() else {
+        return Ok(false);
+    };
+    let mut buf = [0; PIPE_CHUNK];
+    match reader.read(&mut buf) {
+        Ok(0) => {
+            *pipe = None;
+            Ok(true)
+        }
+        Ok(n) => {
+            if n > limit.saturating_sub(output.len()) {
+                return Err(Error::ResourceLimit(label));
+            }
+            output.extend_from_slice(&buf[..n]);
+            Ok(true)
+        }
+        Err(e) if transient(&e) => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn transient(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+    )
+}
+
+fn diagnostic(stderr: &[u8]) -> String {
+    // Keep diagnostics single-line, bounded and free of URL credentials.
+    String::from_utf8_lossy(stderr)
+        .split_whitespace()
+        .map(|word| {
+            if word.contains("://") {
+                "[URL omitted]".into()
+            } else {
+                word.chars().filter(|c| !c.is_control()).collect()
+            }
+        })
+        .collect::<Vec<String>>()
+        .join(" ")
+        .chars()
+        .take(1024)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shell(script: &str) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]);
+        command
+    }
+
+    #[test]
+    fn reads_both_pipes_and_writes_stdin_without_deadlock() {
+        let input = vec![b'x'; 200_000];
+        let command = shell("printf progress >&2; cat; printf tail >&2");
+        let out = execute(
+            command,
+            &input,
+            input.len(),
+            Duration::from_secs(5),
+            &Cancellation::default(),
+        )
+        .unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, input);
+        assert_eq!(out.stderr, b"progresstail");
+    }
+
+    #[test]
+    fn stdout_and_stderr_caps_are_hard() {
+        let token = Cancellation::default();
+        let t = Duration::from_secs(5);
+        assert!(matches!(
+            execute(shell("printf 1234"), b"", 3, t, &token),
+            Err(Error::ResourceLimit("Git stdout"))
+        ));
+        assert!(matches!(
+            execute(shell("yes x >&2"), b"", 1, t, &token),
+            Err(Error::ResourceLimit("Git stderr"))
+        ));
+    }
+
+    #[test]
+    fn timeout_cleans_up_background_pipe_holder() {
+        let start = Instant::now();
+        let out = execute(
+            shell("sleep 20 & exit"),
+            b"",
+            10,
+            Duration::from_millis(100),
+            &Cancellation::default(),
+        );
+        assert!(matches!(out, Err(Error::Timeout)));
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn cancellation_is_observed_even_without_pipe_activity() {
+        let token = Cancellation::default();
+        let trigger = token.clone();
+        let cancelled = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            trigger.cancel();
+        });
+        let out = execute(shell("sleep 20"), b"", 10, Duration::from_secs(5), &token);
+        cancelled.join().unwrap();
+        assert!(matches!(out, Err(Error::Cancelled)));
+        assert!(matches!(
+            execute(shell("exit 12"), b"", 10, Duration::from_secs(5), &token),
+            Err(Error::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn isolation_clears_repository_config_trace_and_external_diff_overrides() {
+        let names = [
+            "GIT_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_KEY_0",
+            "GIT_TRACE2_EVENT",
+            "GIT_EXTERNAL_DIFF",
+        ];
+        let mut command = shell("env");
+        for name in names {
+            command.env(name, "sentinel");
+        }
+        isolate(&mut command, names.into_iter().map(OsString::from));
+        let out = execute(
+            command,
+            b"",
+            64 * 1024,
+            Duration::from_secs(5),
+            &Cancellation::default(),
+        )
+        .unwrap();
+        let env = String::from_utf8(out.stdout).unwrap();
+        assert!(!env.contains("sentinel"));
+        for entry in [
+            "GIT_TERMINAL_PROMPT=0",
+            "GIT_NO_REPLACE_OBJECTS=1",
+            "GIT_ALLOW_PROTOCOL=",
+            "GIT_NO_LAZY_FETCH=1",
+        ] {
+            assert!(env.lines().any(|line| line == entry), "{entry}");
+        }
+    }
+
+    #[test]
+    fn nonzero_exit_keeps_status_and_safe_diagnostic() {
+        let command =
+            shell("printf '\\033[31m bad https://secret@example.invalid/\\n' >&2; exit 7");
+        let out = execute(
+            command,
+            b"",
+            1024,
+            Duration::from_secs(5),
+            &Cancellation::default(),
+        )
+        .unwrap();
+        match out.require_success(Operation::RevParse).unwrap_err() {
+            Error::GitFailure {
+                operation,
+                status,
+                diagnostic,
+            } => {
+                assert_eq!(operation, "rev-parse");
+                assert_eq!(status, Some(7));
+                assert!(!diagnostic.contains("secret"));
+                assert!(!diagnostic.chars().any(char::is_control));
+                assert!(diagnostic.contains("bad"));
+            }
+            error => panic!("{error}"),
+        }
+    }
+}
