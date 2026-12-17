@@ -17,8 +17,8 @@ use ratatui::{
     Terminal,
     backend::CrosstermBackend,
     layout::{Constraint, Layout, Rect},
-    style::{Modifier, Style},
-    text::Line,
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
     widgets::{Paragraph, Wrap},
 };
 
@@ -34,7 +34,7 @@ use crate::{
         diff::{self, Base, ChangedFile},
         process::{Cancellation, GitRunner},
     },
-    graph::RowKind,
+    graph::{Cell, RowKind},
     plain::{Labels, safe_line, write_row},
     scope::Picker,
     snapshot::Snapshot,
@@ -106,6 +106,7 @@ enum Action {
     Branches,
     Search,
     Filter,
+    Help,
     Diff,
     Focus,
     Match(bool),
@@ -125,6 +126,7 @@ fn translate(event: Event) -> Option<Action> {
             KeyCode::Char('r') if key.modifiers.is_empty() => Some(Action::Reload),
             KeyCode::Char('b') if key.modifiers.is_empty() => Some(Action::Branches),
             KeyCode::Char('/') => Some(Action::Search),
+            KeyCode::Char('?') => Some(Action::Help),
             KeyCode::Char('f') if key.modifiers.is_empty() => Some(Action::Filter),
             KeyCode::Char('d') if key.modifiers.is_empty() => Some(Action::Diff),
             KeyCode::Tab | KeyCode::BackTab => Some(Action::Focus),
@@ -217,6 +219,7 @@ pub(crate) fn run(
         diff_split: None,
         branches: None,
         editor: None,
+        help: false,
         filter: Filter::default(),
         query: String::new(),
         hits: Search::default(),
@@ -226,10 +229,7 @@ pub(crate) fn run(
         labels: None,
         header: String::new(),
         status: "Loading history…".into(),
-        display: DisplayOptions {
-            color: false,
-            ..display
-        },
+        display,
         view: Viewport::new(&[]),
         body_height: 0,
         horizontal: 0,
@@ -351,6 +351,15 @@ pub(crate) fn run(
                 continue;
             }
             let action = translate(input);
+            if screen.help {
+                match action {
+                    Some(Action::Interrupt) => return Err(Error::Cancelled),
+                    Some(Action::Back | Action::Help | Action::Quit) => screen.help = false,
+                    _ => {}
+                }
+                redraw |= action.is_some();
+                continue;
+            }
             if screen.diff.is_some() {
                 match action {
                     Some(Action::Back | Action::Quit) => {
@@ -411,6 +420,10 @@ pub(crate) fn run(
                 Some(Action::Quit) => return Ok(()),
                 Some(Action::Interrupt) => return Err(Error::Cancelled),
                 Some(Action::Redraw) => redraw = true,
+                Some(Action::Help) => {
+                    screen.help = true;
+                    redraw = true;
+                }
                 Some(Action::Reload) => {
                     let target = screen
                         .snapshot
@@ -533,6 +546,7 @@ struct Screen {
     diff_split: Option<u16>,
     branches: Option<Picker>,
     editor: Option<Editor>,
+    help: bool,
     filter: Filter,
     query: String,
     hits: Search,
@@ -846,6 +860,14 @@ impl Screen {
             ])
             .areas(area);
             self.body_height = body.height;
+            if self.help {
+                frame.render_widget(Paragraph::new("git-graph help"), header);
+                frame.render_widget(Paragraph::new(
+                    "Arrow keys / j k: select commits\nHome / End / Page Up / Page Down: navigate\nLeft / Right: pan graph\nEnter: commit detail · d: file diffs\nb: change scope · r: reload\n/: search · n/N: next/previous match · f: filter\nCtrl-C: interrupt · q: quit from graph"
+                ), body);
+                frame.render_widget(Paragraph::new("Esc/q: back"), footer);
+                return;
+            }
             self.diff_split = None;
             if let Some(view) = &mut self.diff {
                 frame.render_widget(Paragraph::new(view.base_label()), header);
@@ -1118,18 +1140,28 @@ impl Screen {
                     &snapshot.history,
                     &snapshot.layout,
                     row,
-                    self.display,
+                    DisplayOptions { color: false, ..self.display },
                     labels,
                 ) {
                     render_error = Some(error);
                     break;
                 }
-                lines.push((
-                    selected,
-                    matched,
-                    excluded,
-                    Line::from(String::from_utf8_lossy(&bytes).into_owned()),
-                ));
+                let text = String::from_utf8_lossy(&bytes);
+                let line = if self.display.color {
+                    let tail_at = text.char_indices().nth(row.cells.len()).map_or(text.len(), |(index, _)| index);
+                    let mut spans = row.cells.iter().enumerate().map(|(lane, cell)| {
+                        let mut span = Span::raw(cell.glyph(self.display.ascii).to_string());
+                        if !matches!(cell, Cell::Empty | Cell::Crossing | Cell::Horizontal) {
+                            span = span.style(Style::new().fg(Color::Indexed(1 + (lane % 6) as u8)));
+                        }
+                        span
+                    }).collect::<Vec<_>>();
+                    spans.push(Span::raw(text[tail_at..].to_owned()));
+                    Line::from(spans)
+                } else {
+                    Line::from(text.into_owned())
+                };
+                lines.push((selected, matched, excluded, line));
             }
             let line_width = body.width - 2;
             let max_width = lines

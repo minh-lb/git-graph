@@ -311,3 +311,82 @@ fn real_patch_is_truncated_at_line_limit_without_cutting_a_line() {
     assert_eq!(result.text.lines().count(), 20_000);
     assert!(result.text.ends_with("+complete line\n"));
 }
+
+#[test]
+fn git_read_paths_leave_repository_unchanged_and_do_not_run_diff_helpers() {
+    use git_graph::git::{
+        detail::message,
+        diff::{Base, changes, patch},
+    };
+    use std::{collections::BTreeMap, os::unix::fs::PermissionsExt};
+
+    fn contents(root: &Path, dir: &Path, result: &mut BTreeMap<std::path::PathBuf, Vec<u8>>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                contents(root, &path, result);
+            } else {
+                result.insert(
+                    path.strip_prefix(root).unwrap().to_path_buf(),
+                    std::fs::read(&path).unwrap(),
+                );
+            }
+        }
+    }
+
+    let fixture = tempfile::tempdir().unwrap();
+    let cwd = fixture.path().join("repo");
+    std::fs::create_dir(&cwd).unwrap();
+    let helper = fixture.path().join("sentinel.sh");
+    let marker = fixture.path().join("called");
+    std::fs::write(
+        &helper,
+        format!("#!/bin/sh\nprintf called > '{}'\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    git(&cwd, &["init", "-q", "-b", "main"]);
+    git(&cwd, &["config", "diff.external", helper.to_str().unwrap()]);
+    git(
+        &cwd,
+        &["config", "diff.sentinel.textconv", helper.to_str().unwrap()],
+    );
+    std::fs::write(cwd.join(".gitattributes"), "*.txt diff=sentinel\n").unwrap();
+    std::fs::write(cwd.join("hello.txt"), "base\n").unwrap();
+    git(&cwd, &["add", "."]);
+    git(&cwd, &["commit", "-qm", "Base"]);
+    std::fs::write(cwd.join("hello.txt"), "patched\n").unwrap();
+    git(&cwd, &["add", "."]);
+    git(&cwd, &["commit", "-qm", "Head"]);
+    git(&cwd, &["tag", "sample"]);
+    std::fs::write(cwd.join("untracked.txt"), "never touch me\n").unwrap();
+
+    let mut before = BTreeMap::new();
+    contents(&cwd, &cwd, &mut before);
+    let history = history(&cwd, Scope::All, 10).unwrap();
+    let runner = GitRunner::resolve().unwrap();
+    let cancel = Cancellation::default();
+    for commit in &history.commits {
+        let base = Base::for_commit(&history, commit);
+        assert!(
+            !message(&runner, &cwd, &commit.id, &cancel)
+                .unwrap()
+                .is_empty()
+        );
+        for file in changes(&runner, &cwd, &commit.id, &base, &cancel).unwrap() {
+            assert!(
+                !patch(&runner, &cwd, &commit.id, &base, &file, &cancel)
+                    .unwrap()
+                    .text
+                    .is_empty()
+            );
+        }
+    }
+    let mut after = BTreeMap::new();
+    contents(&cwd, &cwd, &mut after);
+    assert_eq!(
+        before, after,
+        "read actions changed refs/index/worktree or other repository files"
+    );
+    assert!(!marker.exists(), "an external diff or textconv helper ran");
+}
