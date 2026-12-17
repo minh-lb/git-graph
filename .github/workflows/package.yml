@@ -56,6 +56,7 @@ jobs:
           if [[ "$TARGET" = *-apple-darwin ]]; then
             export MACOSX_DEPLOYMENT_TARGET=13.0
           fi
+          cargo test --locked --all-targets --target "$TARGET"
           cargo build --locked --release --target "$TARGET"
           python3 scripts/package.py \
             --binary "./target/$TARGET/release/git-graph" \
