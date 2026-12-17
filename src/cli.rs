@@ -10,13 +10,9 @@ use clap::{Parser, error::ErrorKind};
 use crate::{
     domain::{HistoryLimit, Scope},
     error::{Error, Exit},
-    git::{
-        history::load_history,
-        process::{Cancellation, GitRunner},
-        repository::discover,
-    },
-    graph::{layout, route},
+    git::process::{Cancellation, GitRunner},
     plain::{safe_line, write_graph},
+    snapshot,
 };
 
 #[derive(Debug, Parser)]
@@ -117,31 +113,27 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
             signal_hook::consts::SIGINT,
             cancellation.signal_flag(),
         )?);
+        if display.mode == Mode::Interactive {
+            let path = parsed.path.clone();
+            let limit = parsed.history_limit();
+            return crate::terminal::run(
+                parsed.scope(),
+                display,
+                &cancellation,
+                move |scope, request_cancel| {
+                    let runner = GitRunner::resolve()?;
+                    snapshot::load(&runner, &path, scope, limit, request_cancel)
+                },
+            );
+        }
         let runner = GitRunner::resolve()?;
-        let repository = discover(&runner, &parsed.path, &cancellation)?;
-        let history = load_history(
+        let snapshot = snapshot::load(
             &runner,
-            &repository,
+            &parsed.path,
             parsed.scope(),
             parsed.history_limit(),
             &cancellation,
         )?;
-        let layout = layout(&history)?;
-        let rows = route(&layout)?;
-        if display.mode == Mode::Interactive {
-            let repository_path = repository
-                .worktree
-                .as_deref()
-                .unwrap_or(&repository.git_dir);
-            return crate::terminal::run(
-                &history,
-                &layout,
-                &rows,
-                display,
-                repository_path,
-                &cancellation,
-            );
-        }
         // Git has been reaped and plain output owns no terminal state. Exit
         // immediately on SIGINT even when a downstream consumer blocks write.
         let _plain_signal = SignalHandler(signal_hook::flag::register_conditional_shutdown(
@@ -154,9 +146,9 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
         }
         write_graph(
             io::BufWriter::new(io::stdout().lock()),
-            &history,
-            &layout,
-            &rows,
+            &snapshot.history,
+            &snapshot.layout,
+            &snapshot.rows,
             display,
         )
         .map_err(Error::Io)

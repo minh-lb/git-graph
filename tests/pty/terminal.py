@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as temp:
     try:
         original = termios.tcgetattr(slave)
         failure = subprocess.run(
-            [binary, "--path", str(pathlib.Path(temp) / "absent")],
+            [binary, "--plain", "--path", str(pathlib.Path(temp) / "absent")],
             env=env, stdin=slave, stdout=slave, stderr=subprocess.PIPE,
             timeout=10,
         )
@@ -141,9 +141,50 @@ with tempfile.TemporaryDirectory() as temp:
         observe(b"\x1b[3;1H>")
         os.write(master, b"\x1b[<0;1;2M")
         observe(b"\x1b[2;1H>")
+        subprocess.run(
+            ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+             "commit", "--allow-empty", "--no-gpg-sign", "-qm", "Reloaded history"],
+            cwd=temp, env=env, check=True,
+        )
+        os.write(master, b"r")
+        observe(b"Reloaded")
+        # Retain the same selected commit, which moved down after the reload.
+        resize(25, 80)
+        process.send_signal(signal.SIGWINCH)
+        observe(b"\x1b[3;1H>")
+        git_dir = pathlib.Path(temp) / ".git"
+        parked = pathlib.Path(temp) / "parked"
+        git_dir.rename(parked)
+        try:
+            os.write(master, b"r")
+            observe(b"failed;")
+            os.write(master, b"\x1b[A")
+            observe(b"\x1b[2;1H>")
+        finally:
+            parked.rename(git_dir)
         os.write(master, b"q")
         assert process.wait(timeout=5) == 0
+        print("manual history reload and recovery on refresh failure: PASS")
         print("keyboard and mouse selection, 120x40 → 60x15 → 40x10 → 120x40: PASS")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        os.close(master)
+        os.close(slave)
+
+    master, slave = pty.openpty()
+    resize(24, 80)
+    process = subprocess.Popen(
+        [binary, "--path", str(pathlib.Path(temp) / "absent")],
+        env=env, stdin=slave, stdout=slave, stderr=slave
+    )
+    try:
+        observe(b"failed:")
+        os.write(master, b"q")
+        observe(b"\x1b[?1049l")
+        assert process.wait(timeout=5) == 1
+        print("interactive startup error remains retryable and restores terminal on quit: PASS")
     finally:
         if process.poll() is None:
             process.kill()

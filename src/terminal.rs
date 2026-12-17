@@ -26,9 +26,11 @@ use crate::{
     domain::{BoundaryReason, Head, History, Scope},
     error::Error,
     git::process::Cancellation,
-    graph::{Row, RowKind, model::Layout as GraphLayout},
+    graph::RowKind,
     plain::{Labels, safe_line, write_row},
+    snapshot::Snapshot,
     viewport::Viewport,
+    worker::Worker,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +91,7 @@ enum Action {
     Quit,
     Interrupt,
     Redraw,
+    Reload,
     Vertical(isize),
     Horizontal(i16),
     Page(isize),
@@ -102,6 +105,7 @@ fn translate(event: Event) -> Option<Action> {
                 Some(Action::Interrupt)
             }
             KeyCode::Char('q') if key.modifiers.is_empty() => Some(Action::Quit),
+            KeyCode::Char('r') if key.modifiers.is_empty() => Some(Action::Reload),
             KeyCode::Up | KeyCode::Char('k') => Some(Action::Vertical(-1)),
             KeyCode::Down | KeyCode::Char('j') => Some(Action::Vertical(1)),
             KeyCode::Home => Some(Action::Vertical(isize::MIN)),
@@ -126,45 +130,79 @@ fn translate(event: Event) -> Option<Action> {
 }
 
 pub(crate) fn run(
-    history: &History,
-    graph: &GraphLayout,
-    rows: &[Row],
+    scope: Scope,
     display: DisplayOptions,
-    repository: &std::path::Path,
     cancellation: &Cancellation,
+    load: impl Fn(Scope, &Cancellation) -> Result<Snapshot, Error> + Send + 'static,
 ) -> Result<(), Error> {
     let _guard = Guard::setup(apply).map_err(Error::Terminal)?;
     let mut terminal =
         Terminal::new(CrosstermBackend::new(io::stdout())).map_err(Error::Terminal)?;
+    let mut worker = Worker::new(load)?;
+    let mut generation = worker.request(scope.clone());
     let mut screen = Screen {
-        history,
-        graph,
-        rows,
-        labels: Labels::new(history),
-        header: header(history, repository),
+        snapshot: None,
+        labels: None,
+        header: String::new(),
+        status: "Loading history…".into(),
         display: DisplayOptions {
             color: false,
             ..display
         },
-        view: Viewport::new(&rows.iter().map(|row| row.kind).collect::<Vec<_>>()),
+        view: Viewport::new(&[]),
         body_height: 0,
         horizontal: 0,
     };
+    let mut last_error = None;
     let mut redraw = true;
     loop {
         if cancellation.is_cancelled() {
             return Err(Error::Cancelled);
         }
+        if let Some((loaded_generation, result)) = worker.take() {
+            if loaded_generation == generation {
+                match result {
+                    Ok(snapshot) => {
+                        screen.set(snapshot);
+                        screen.status.clear();
+                        last_error = None;
+                    }
+                    Err(error) => {
+                        let hint = if screen.snapshot.is_some() {
+                            "Refresh failed; showing previous history"
+                        } else {
+                            "History load failed"
+                        };
+                        screen.status =
+                            format!("{hint}: {} · r: retry", safe_line(&error.to_string(), 240));
+                        last_error = Some(error);
+                    }
+                }
+                redraw = true;
+            }
+        }
         if redraw {
             screen.draw(&mut terminal).map_err(Error::Terminal)?;
             redraw = false;
         }
-        if event::poll(Duration::from_millis(100)).map_err(Error::Terminal)? {
+        if event::poll(Duration::from_millis(50)).map_err(Error::Terminal)? {
             let action = translate(event::read().map_err(Error::Terminal)?);
             match action {
+                Some(Action::Quit) if screen.snapshot.is_none() => {
+                    return last_error.map_or(Ok(()), Err);
+                }
                 Some(Action::Quit) => return Ok(()),
                 Some(Action::Interrupt) => return Err(Error::Cancelled),
                 Some(Action::Redraw) => redraw = true,
+                Some(Action::Reload) => {
+                    generation = worker.request(scope.clone());
+                    screen.status = if screen.snapshot.is_some() {
+                        "Refreshing… showing previous history".into()
+                    } else {
+                        "Loading history…".into()
+                    };
+                    redraw = true;
+                }
                 Some(action) if screen.body_height > 0 => {
                     screen.apply(action);
                     redraw = true;
@@ -209,19 +247,34 @@ fn header(history: &History, repository: &std::path::Path) -> String {
     )
 }
 
-struct Screen<'a> {
-    history: &'a History,
-    graph: &'a GraphLayout,
-    rows: &'a [Row],
-    labels: Labels<'a>,
+struct Screen {
+    snapshot: Option<Snapshot>,
+    labels: Option<Labels>,
     header: String,
+    status: String,
     display: DisplayOptions,
     view: Viewport,
     body_height: u16,
     horizontal: u16,
 }
 
-impl Screen<'_> {
+impl Screen {
+    fn set(&mut self, snapshot: Snapshot) {
+        let selected = self.snapshot.as_ref().and_then(|old| {
+            self.view
+                .selected()
+                .map(|index| &old.history.commits[index].id)
+        });
+        let mut view = Viewport::new(&snapshot.rows.iter().map(|row| row.kind).collect::<Vec<_>>());
+        if let Some(index) = selected.and_then(|id| snapshot.history.index.get(id)) {
+            view.select_commit(*index);
+        }
+        self.view = view;
+        self.header = header(&snapshot.history, &snapshot.repository);
+        self.labels = Some(Labels::new(&snapshot.history));
+        self.snapshot = Some(snapshot);
+    }
+
     fn apply(&mut self, action: Action) {
         match action {
             Action::Vertical(delta) => self.view.offset_selection(delta),
@@ -245,23 +298,31 @@ impl Screen<'_> {
                 frame.render_widget(Paragraph::new("Terminal too small (minimum 60x15). q: quit"), area);
                 return;
             }
-            let [header, body, footer] = Layout::vertical([
+            let [header, body, status, footer] = Layout::vertical([
                 Constraint::Length(1),
                 Constraint::Fill(1),
+                Constraint::Length(1),
                 Constraint::Length(1),
             ]).areas(area);
             self.body_height = body.height;
             self.view.resize(usize::from(body.height));
             frame.render_widget(Paragraph::new(self.header.as_str()), header);
-            frame.render_widget(Paragraph::new("q: quit · ↑↓: select · PgUp/PgDn · ←→: scroll"), footer);
-            if self.rows.is_empty() {
+            frame.render_widget(Paragraph::new("q: quit · r: reload · ↑↓: select · PgUp/PgDn · ←→: scroll"), footer);
+            if self.snapshot.is_some() {
+                frame.render_widget(Paragraph::new(self.status.as_str()), status);
+            }
+            let (Some(snapshot), Some(labels)) = (&self.snapshot, &self.labels) else {
+                frame.render_widget(Paragraph::new(self.status.as_str()), body);
+                return;
+            };
+            if snapshot.rows.is_empty() {
                 frame.render_widget(Paragraph::new("No commits in this scope."), body);
             }
             let mut lines = Vec::new();
-            for row in self.rows.iter().skip(self.view.top()).take(usize::from(body.height)) {
+            for row in snapshot.rows.iter().skip(self.view.top()).take(usize::from(body.height)) {
                 let selected = matches!(row.kind, RowKind::Commit(index) if self.view.selected() == Some(index));
                 let mut bytes = Vec::new();
-                if let Err(error) = write_row(&mut bytes, self.history, self.graph, row, self.display, &self.labels) {
+                if let Err(error) = write_row(&mut bytes, &snapshot.history, &snapshot.layout, row, self.display, labels) {
                     render_error = Some(error);
                     break;
                 }

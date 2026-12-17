@@ -35,31 +35,21 @@ pub fn write_graph(
     out.flush()
 }
 
-pub(crate) struct Labels<'a> {
+pub(crate) struct Labels {
     lengths: Vec<usize>,
-    names: Vec<Vec<&'a [u8]>>,
+    refs: Vec<Vec<usize>>,
 }
 
-impl<'a> Labels<'a> {
-    pub(crate) fn new(history: &'a History) -> Self {
+impl Labels {
+    pub(crate) fn new(history: &History) -> Self {
         let lengths = prefix_lengths(history);
-        let mut labels = vec![Vec::new(); history.commits.len()];
-        for reference in &history.refs {
-            if let Some(&index) = history.index.get(&reference.target) {
-                let name = reference
-                    .name
-                    .strip_prefix(b"refs/heads/")
-                    .or_else(|| reference.name.strip_prefix(b"refs/tags/"))
-                    .or_else(|| reference.name.strip_prefix(b"refs/remotes/"))
-                    .unwrap_or(&reference.name);
-                labels[index].push(name);
+        let mut refs = vec![Vec::new(); history.commits.len()];
+        for (offset, reference) in history.refs.iter().enumerate() {
+            if let Some(&commit) = history.index.get(&reference.target) {
+                refs[commit].push(offset);
             }
         }
-
-        Self {
-            lengths,
-            names: labels,
-        }
+        Self { lengths, refs }
     }
 }
 
@@ -69,7 +59,7 @@ pub(crate) fn write_row(
     layout: &Layout,
     row: &Row,
     display: DisplayOptions,
-    labels: &Labels<'_>,
+    labels: &Labels,
 ) -> io::Result<()> {
     for (lane, cell) in row.cells.iter().enumerate() {
         let glyph = cell.glyph(display.ascii);
@@ -83,7 +73,13 @@ pub(crate) fn write_row(
         RowKind::Commit(index) => {
             let commit = &history.commits[index];
             write!(out, " {}", &commit.id.as_str()[..labels.lengths[index]])?;
-            for &name in &labels.names[index] {
+            for &offset in &labels.refs[index] {
+                let full = &history.refs[offset].name;
+                let name = full
+                    .strip_prefix(b"refs/heads/")
+                    .or_else(|| full.strip_prefix(b"refs/tags/"))
+                    .or_else(|| full.strip_prefix(b"refs/remotes/"))
+                    .unwrap_or(full);
                 write!(out, " [{}]", safe_line(&String::from_utf8_lossy(name), 200))?;
             }
             write!(out, " {}", safe_line(&commit.subject, 400))?;
