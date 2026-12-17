@@ -86,6 +86,14 @@ impl Args {
     }
 }
 
+struct SignalHandler(signal_hook::SigId);
+
+impl Drop for SignalHandler {
+    fn drop(&mut self) {
+        signal_hook::low_level::unregister(self.0);
+    }
+}
+
 pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
     let parsed = match Args::try_parse_from(args) {
         Ok(args) => args,
@@ -105,7 +113,10 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
     );
     let cancellation = Cancellation::default();
     let result = (|| {
-        signal_hook::flag::register(signal_hook::consts::SIGINT, cancellation.signal_flag())?;
+        let _cancel_signal = SignalHandler(signal_hook::flag::register(
+            signal_hook::consts::SIGINT,
+            cancellation.signal_flag(),
+        )?);
         let runner = GitRunner::resolve()?;
         let repository = discover(&runner, &parsed.path, &cancellation)?;
         let history = load_history(
@@ -133,11 +144,11 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
         }
         // Git has been reaped and plain output owns no terminal state. Exit
         // immediately on SIGINT even when a downstream consumer blocks write.
-        signal_hook::flag::register_conditional_shutdown(
+        let _plain_signal = SignalHandler(signal_hook::flag::register_conditional_shutdown(
             signal_hook::consts::SIGINT,
             i32::from(Exit::Interrupted as u8),
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
-        )?;
+        )?);
         if cancellation.is_cancelled() {
             return Err(Error::Cancelled);
         }
