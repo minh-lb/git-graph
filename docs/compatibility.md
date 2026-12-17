@@ -3,7 +3,7 @@
 ## Baselines and what they mean
 
 - **Rust:** Edition 2024, MSRV 1.85.0. CI checks the declared minimum on Ubuntu x64 alongside stable Rust builds on Ubuntu and macOS. Commit the lockfile; use Cargo's incompatible-Rust-version fallback when resolving new dependencies and verify with `cargo +1.85.0 test --locked --all-targets`.
-- **Git:** 2.43 is the proposed minimum for the adapter. `python3 scripts/check-git-framing.py` tests discovery fields, ref record framing, tag peeling and topological log records on SHA-1 and SHA-256 fixtures. It accepts `GIT_GRAPH_COMPAT_GIT=/absolute/path/to/git` to test a particular build. This is a protocol smoke test, not proof of all repository cases in the test plan.
+- **Git:** 2.43 is the proposed minimum for the adapter. `python3 scripts/check-git-framing.py` tests discovery fields, ref record framing, tag peeling and topological log records on SHA-1 and SHA-256 fixtures. It accepts `GIT_GRAPH_COMPAT_GIT=/absolute/path/to/git` to test a particular build. The fixture passed with Git 2.43.0 and 2.56.1 on Linux x64. This is a protocol smoke test, not proof of all repository cases in the test plan.
 - **OS:** Ubuntu 22.04 and macOS 13 remain release targets. CI runs on Ubuntu 22.04 x64 and macOS 15 ARM64. macOS 15 does not establish macOS 13 runtime support. Intel macOS and ARM64 Ubuntu remain pending runtime checks; GitHub lists `macos-15-intel` and `ubuntu-22.04-arm` as candidate standard runner labels. Reserve the full matrix for release acceptance rather than adding the additional jobs to every PR.
 
 The protocol fixture uses a non-UTC offset so its expected bytes are stable. A recent Git build emitted `Z` for UTC `%aI`/`%cI`; consumers must accept both `Z` and numeric offsets.
