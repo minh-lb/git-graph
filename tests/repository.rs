@@ -55,9 +55,14 @@ fn inspect(path: &Path) -> Result<git_graph::domain::RepoInfo, Error> {
 #[test]
 fn nested_path_preserves_bytes_and_unborn_is_not_a_corrupt_ref() {
     let root = tempfile::tempdir().unwrap();
-    let worktree = root
-        .path()
-        .join(OsString::from_vec(b"repo\n\xffdir".to_vec()));
+    // Apple filesystems can reject non-UTF-8 directory names. Exercise native
+    // bytes on Linux and a Unicode path with the same LF framing on macOS.
+    let name = if cfg!(target_os = "linux") {
+        OsString::from_vec(b"repo\n\xffdir".to_vec())
+    } else {
+        OsString::from("repo\n界dir")
+    };
+    let worktree = root.path().join(name);
     fs::create_dir(&worktree).unwrap();
     fixture(&worktree, &["init", "-q", "-b", "main"]);
     let nested = worktree.join("nested");
