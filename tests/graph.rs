@@ -267,8 +267,6 @@ fn routing_crosses_but_never_joins_intermediate_lanes() {
     let fixture = history(&[&[1, 2, 3], &[4, 3], &[4], &[4], &[], &[]], Vec::new());
     let rows = route(&layout(&fixture).unwrap()).unwrap();
     assert!(rows.iter().any(|r| r.cells.contains(&Cell::Crossing)));
-    assert_eq!(Cell::Crossing.glyph(true), 'x');
-    assert_eq!(Cell::Crossing.glyph(false), '╳');
     check_routing(&fixture);
 }
 

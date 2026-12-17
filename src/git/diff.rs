@@ -5,9 +5,9 @@ use std::{
 };
 
 use crate::{
+    display::safe_line,
     domain::{BoundaryReason, Commit, History, ObjectId},
     error::Error,
-    plain::safe_line,
 };
 
 use super::{

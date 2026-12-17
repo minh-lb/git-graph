@@ -1,71 +1,86 @@
-name: Package native
+name: Package desktop
 
 on:
   pull_request:
-    paths:
-      - '.github/workflows/package.yml'
-      - 'docs/install.md'
-      - 'scripts/package.py'
   push:
     branches: [main]
-    paths:
-      - '.github/workflows/package.yml'
-      - 'docs/release-acceptance.md'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: package-native-${{ github.ref }}
+  group: desktop-package-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   native:
-    name: Package (${{ matrix.target }})
+    name: Build ${{ matrix.bundle }} (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         include:
           - runner: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
+            bundle: deb
           - runner: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
+            bundle: deb
           - runner: macos-15-intel
-            target: x86_64-apple-darwin
+            bundle: dmg
           - runner: macos-15
-            target: aarch64-apple-darwin
+            bundle: dmg
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Build, checksum and test native install
+      - name: Install Ubuntu WebView and GUI test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth xdotool
+      - run: rustup toolchain install stable --profile minimal --component clippy
+      - run: npm ci --ignore-scripts
+      - run: cargo +stable test --locked --all-targets
+      - name: Build the desktop installer
         shell: bash
         env:
-          TARGET: ${{ matrix.target }}
-          RUSTUP_TOOLCHAIN: "1.85.0"
+          RUSTUP_TOOLCHAIN: stable
+          BUNDLE: ${{ matrix.bundle }}
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
         run: |
           set -euo pipefail
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET"
-          rustc -Vv
           git --version
-          uname -sm
-          if [[ "$TARGET" = *-apple-darwin ]]; then
-            export MACOSX_DEPLOYMENT_TARGET=13.0
-          fi
-          cargo test --locked --all-targets --target "$TARGET"
-          cargo build --locked --release --target "$TARGET"
-          python3 scripts/package.py \
-            --binary "./target/$TARGET/release/git-graph" \
-            --target "$TARGET" --source "$(git rev-parse HEAD)" --output dist
+          rustc -Vv
+          cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml --features custom-protocol -- -D warnings
+          npm run desktop -- build --ci --bundles "$BUNDLE" -- --locked
+      - name: Check installed Linux app and launch under Xvfb
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          package=$(find src-tauri/target/release/bundle/deb -name '*.deb' -type f -print -quit)
+          test -n "$package"
+          dpkg-deb -I "$package"
+          sudo apt-get install -y "$PWD/$package"
+          xvfb-run -a dbus-run-session -- bash scripts/smoke-linux.sh /usr/bin/git-graph-desktop
+      - name: Check the macOS disk image and app structure
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          package=$(find src-tauri/target/release/bundle/dmg -name '*.dmg' -type f -print -quit)
+          test -n "$package"
+          hdiutil verify "$package"
+          mount=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$package"
+          trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
+          test -x "$mount/Git Graph.app/Contents/MacOS/git-graph-desktop"
+          plutil -lint "$mount/Git Graph.app/Contents/Info.plist"
+          file "$mount/Git Graph.app/Contents/MacOS/git-graph-desktop"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ github.event.repository.private == true }}
         with:
-          name: git-graph-${{ matrix.target }}
-          path: dist/
+          name: git-graph-desktop-${{ matrix.runner }}
+          path: src-tauri/target/release/bundle/*/*.${{ matrix.bundle }}
           if-no-files-found: error
-          compression-level: 0
-          retention-days: 14

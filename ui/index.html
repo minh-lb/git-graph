@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Git Graph</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.mjs"></script>
+</head>
+<body>
+  <header class="titlebar">
+    <div class="branding"><img src="mark.svg" alt="" width="30" height="30"> Git Graph <span class="local">LOCAL · READ-ONLY</span></div>
+    <div class="actions"><button type="button" id="reload" disabled>↻ Reload</button><button type="button" id="open" class="primary">Open repository…</button></div>
+  </header>
+  <main id="empty">
+    <img src="mark.svg" width="66" height="66" alt="">
+    <h1>Explore your Git history</h1>
+    <p>Pick a local repository to see how its branches and commits fit together.</p>
+    <button type="button" class="primary" id="start">Open a folder…</button>
+    <p role="status" id="welcome-status"></p>
+  </main>
+  <main id="workspace" hidden>
+    <aside class="sidebar" aria-label="Repository and references">
+      <header><span class="eyebrow">REPOSITORY</span><h1 id="repo"></h1><p id="head"></p></header>
+      <nav id="refs" aria-label="Branches and tags"></nav>
+    </aside>
+    <section class="history" aria-label="Commit history">
+      <header class="history-head">
+        <div><span class="eyebrow">REPOSITORY HISTORY</span><h2 id="scope">All references</h2></div>
+        <span class="history-count" id="count"></span>
+      </header>
+      <div class="tools">
+        <label class="search"> <span aria-hidden="true">⌕</span><input type="search" placeholder="Search loaded commits…" aria-label="Search loaded commits" id="query"></label>
+        <span id="matches" class="matches" aria-live="polite"></span>
+        <button id="prev" title="Previous match" aria-label="Previous match" disabled>↑</button>
+        <button id="next" title="Next match" aria-label="Next match" disabled>↓</button>
+        <button id="filter" aria-controls="filters" aria-expanded="false">Filters</button>
+      </div>
+      <div class="filters" id="filters" hidden>
+        <label>Author<input id="author" type="search" placeholder="Name or email"></label>
+        <label>From<input id="from" type="date"></label>
+        <label>Through<input id="through" type="date"></label>
+        <button id="clear">Clear</button>
+      </div>
+      <p class="notice" id="notice" role="status" hidden></p>
+      <div id="history-scroll" class="history-scroll" tabindex="0" aria-label="Scrollable commit history">
+        <table aria-label="Commits"><thead><tr><th>Graph</th><th>Commit message</th><th>Author</th><th>Date</th><th>Hash</th></tr></thead><tbody id="history"></tbody></table>
+        <p id="no-commits" hidden>No commits in this view.</p>
+      </div>
+    </section>
+    <aside id="inspector" class="inspector" aria-label="Commit inspector">
+      <header><span class="eyebrow">INSPECT</span><h2>Commit details</h2></header>
+      <p id="no-selection">Select a commit to see its changes.</p>
+      <div id="details" hidden>
+        <div class="summary">
+          <div class="id"><code id="hash"></code><button id="copy" aria-label="Copy commit hash">Copy</button></div>
+          <h3 id="subject"></h3>
+          <p id="metadata"></p>
+          <p id="parents" class="parents"></p>
+        </div>
+        <pre id="message" hidden></pre>
+        <section class="changed" aria-label="Changed files">
+          <h3>Changed files <span id="file-count"></span></h3>
+          <p id="base" hidden></p>
+          <p id="detail-status" role="status"></p>
+          <ul id="files"></ul>
+        </section>
+        <section class="diff" id="diff-region" aria-label="File diff" hidden>
+          <h3 id="file-name"></h3>
+          <pre id="patch" tabindex="0"></pre>
+        </section>
+      </div>
+    </aside>
+  </main>
+  <footer><span id="footer-repo">No repository open</span><span>Offline workspace</span></footer>
+</body>
+</html>

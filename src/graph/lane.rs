@@ -8,7 +8,7 @@ use crate::{
 
 const MAX_LANES: usize = 256;
 const MAX_PRIMITIVES: usize = 2_000_000;
-const LANE_LIMIT: &str = "more than 256 Git graph lanes; try a smaller --limit";
+const LANE_LIMIT: &str = "more than 256 Git graph lanes; try a single branch";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum BoundaryKey<'a> {

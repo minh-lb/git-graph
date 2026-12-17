@@ -1,0 +1,169 @@
+use std::sync::{Arc, Mutex};
+
+use git_graph::{
+    explorer::{Detail, Explorer, Patch, View},
+    git::process::GitRunner,
+};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
+
+#[derive(Default)]
+struct Session {
+    revision: u64,
+    explorer: Option<Explorer>,
+}
+
+type Shared = Arc<Mutex<Session>>;
+
+#[derive(Deserialize, Serialize, Clone, Copy)]
+#[serde(tag = "kind", content = "index", rename_all = "snake_case")]
+enum Selection {
+    All,
+    Head,
+    Branch(usize),
+    Reload,
+}
+
+#[derive(Serialize)]
+struct Snapshot {
+    revision: u64,
+    selection: Selection,
+    view: View,
+}
+
+type Reply<T> = Result<T, String>;
+
+impl Session {
+    fn current(&self, revision: u64) -> Reply<&Explorer> {
+        if self.revision != revision {
+            return Err("The repository view changed. Select the commit again.".into());
+        }
+        self.explorer
+            .as_ref()
+            .ok_or_else(|| "Open a repository first.".into())
+    }
+
+    fn replace(&mut self, explorer: Explorer, selection: Selection) -> Reply<Snapshot> {
+        let view = explorer.view().map_err(|error| error.to_string())?;
+        self.revision += 1;
+        self.explorer = Some(explorer);
+        Ok(Snapshot {
+            revision: self.revision,
+            selection,
+            view,
+        })
+    }
+}
+
+async fn work<T: Send + 'static>(
+    state: Shared,
+    task: impl FnOnce(&mut Session, GitRunner) -> Reply<T> + Send + 'static,
+) -> Reply<T> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let runner = GitRunner::resolve_desktop().map_err(|error| error.to_string())?;
+        let mut session = state
+            .lock()
+            .map_err(|_| "Could not access the repository session.")?;
+        task(&mut session, runner)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn open_repository(app: AppHandle, state: State<'_, Shared>) -> Reply<Option<Snapshot>> {
+    let folder = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Open a Git repository")
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    let Some(folder) = folder else {
+        return Ok(None);
+    };
+    let path = folder
+        .into_path()
+        .map_err(|_| "Select a local directory.")?;
+    work(state.inner().clone(), move |session, runner| {
+        let explorer = Explorer::open(&runner, &path, None).map_err(|error| error.to_string())?;
+        session.replace(explorer, Selection::All).map(Some)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn load_history(
+    state: State<'_, Shared>,
+    revision: u64,
+    selection: Selection,
+) -> Reply<Snapshot> {
+    work(state.inner().clone(), move |session, runner| {
+        let current = session.current(revision)?;
+        let explorer = match selection {
+            Selection::All => current.rescope(&runner, None),
+            Selection::Head => current.head(&runner),
+            Selection::Branch(index) => current.rescope(&runner, Some(index)),
+            Selection::Reload => current.reload(&runner),
+        }
+        .map_err(|error| error.to_string())?;
+        let active = explorer
+            .scope_index()
+            .map(Selection::Branch)
+            .unwrap_or_else(|| {
+                if explorer.is_head() {
+                    Selection::Head
+                } else {
+                    Selection::All
+                }
+            });
+        session.replace(explorer, active)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn commit_detail(state: State<'_, Shared>, revision: u64, id: String) -> Reply<Detail> {
+    work(state.inner().clone(), move |session, runner| {
+        session
+            .current(revision)?
+            .detail(&runner, &id)
+            .map_err(|error| error.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn file_patch(
+    state: State<'_, Shared>,
+    revision: u64,
+    id: String,
+    index: usize,
+) -> Reply<Patch> {
+    work(state.inner().clone(), move |session, runner| {
+        session
+            .current(revision)?
+            .patch(&runner, &id, index)
+            .map_err(|error| error.to_string())
+    })
+    .await
+}
+
+fn main() {
+    if let Err(error) = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Shared::default())
+        .invoke_handler(tauri::generate_handler![
+            open_repository,
+            load_history,
+            commit_detail,
+            file_patch
+        ])
+        .run(tauri::generate_context!())
+    {
+        eprintln!("Git Graph could not start: {error}");
+        std::process::exit(1);
+    }
+}
