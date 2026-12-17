@@ -2,7 +2,7 @@
 
 A native Rust command-line Git history explorer for macOS and Ubuntu. Interactive terminal graph, commit details, file diffs, branch navigation, search and filters. Read-only and offline.
 
-**Status:** Foundation in progress. `--help` and `--version` work; the history commands below are planned interfaces.
+**Status:** Foundation in progress. CLI flags, `--help`, and `--version` are available. Repository history and the interactive view are not implemented yet.
 
 ```sh
 git-graph
