@@ -62,6 +62,7 @@ jobs:
           cargo +stable test --locked --all-targets
           cargo +stable build --locked --release
       - run: python3 scripts/check-git-framing.py
+      - run: python3 tests/pty/terminal.py ./target/release/git-graph
       - name: Smoke test the release binary outside the checkout
         run: |
           cd "$RUNNER_TEMP"

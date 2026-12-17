@@ -86,6 +86,14 @@ impl Args {
     }
 }
 
+struct SignalHandler(signal_hook::SigId);
+
+impl Drop for SignalHandler {
+    fn drop(&mut self) {
+        signal_hook::low_level::unregister(self.0);
+    }
+}
+
 pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
     let parsed = match Args::try_parse_from(args) {
         Ok(args) => args,
@@ -103,11 +111,13 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
         std::io::stdout().is_terminal(),
         std::env::var_os("NO_COLOR").is_some(),
     );
-    // Until the terminal lifecycle is available, both entry modes use the
-    // same plain renderer. Never take over the terminal from this path.
+    let cancellation = Cancellation::default();
     let result = (|| {
+        let _cancel_signal = SignalHandler(signal_hook::flag::register(
+            signal_hook::consts::SIGINT,
+            cancellation.signal_flag(),
+        )?);
         let runner = GitRunner::resolve()?;
-        let cancellation = Cancellation::default();
         let repository = discover(&runner, &parsed.path, &cancellation)?;
         let history = load_history(
             &runner,
@@ -118,6 +128,30 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
         )?;
         let layout = layout(&history)?;
         let rows = route(&layout)?;
+        if display.mode == Mode::Interactive {
+            let mut preview = Vec::new();
+            write_graph(
+                &mut preview,
+                &history,
+                &layout,
+                &rows[..rows.len().min(160)],
+                DisplayOptions {
+                    color: false,
+                    ..display
+                },
+            )?;
+            return crate::terminal::run(&String::from_utf8_lossy(&preview), &cancellation);
+        }
+        // Git has been reaped and plain output owns no terminal state. Exit
+        // immediately on SIGINT even when a downstream consumer blocks write.
+        let _plain_signal = SignalHandler(signal_hook::flag::register_conditional_shutdown(
+            signal_hook::consts::SIGINT,
+            i32::from(Exit::Interrupted as u8),
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        )?);
+        if cancellation.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
         write_graph(
             io::BufWriter::new(io::stdout().lock()),
             &history,
@@ -127,8 +161,12 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
         )
         .map_err(Error::Io)
     })();
+    if cancellation.is_cancelled() {
+        return Exit::Interrupted.into();
+    }
     match result {
         Ok(()) => Exit::Success,
+        Err(Error::Cancelled) => Exit::Interrupted,
         Err(Error::Io(error)) if error.kind() == io::ErrorKind::BrokenPipe => Exit::Success,
         Err(error) => {
             eprintln!("{}", safe_line(&error.to_string(), 512));
