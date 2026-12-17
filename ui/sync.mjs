@@ -108,7 +108,7 @@ export function installSync({ invoke, snapshot, refreshGraph }) {
         try { show(await invoke('sync_status', { revision: snapshot().revision })); }
         catch { show(undefined); }
       }
-      status.textContent = 'Git ' + action + ' finished.'
+      status.textContent = (result.operation_error ? 'Fetched origin; pull did not change the checkout. ' + result.operation_error : 'Git ' + action + ' finished.')
         + (result.refresh_error ? ' Status refresh failed: ' + result.refresh_error : '')
         + (updated ? '' : ' Select Reload to update history.');
     }));

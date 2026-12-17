@@ -51,6 +51,7 @@ pub(super) enum SyncAction {
 pub(super) struct SyncResult {
     view: Option<SyncView>,
     refresh_error: Option<String>,
+    operation_error: Option<String>,
 }
 
 #[tauri::command]
@@ -91,16 +92,22 @@ pub(super) async fn synchronize(
                 .map(|(_, _, summary)| summary)
                 .ok_or("Refresh Sync status to confirm the current branch before Pull or Push.")
         };
-        let receipt = match request {
-            SyncAction::Fetch => sync::fetch_origin(&runner, &path).map(Some),
-            SyncAction::Pull => sync::pull_checked(&runner, &path, confirmed()?).map(Some),
+        let (receipt, operation_error) = match request {
+            SyncAction::Fetch => {
+                sync::fetch_origin(&runner, &path).map(|receipt| (Some(receipt), None))
+            }
+            SyncAction::Pull => sync::pull_checked_report(&runner, &path, confirmed()?)
+                .map(|(receipt, refused)| (Some(receipt), refused.map(|error| error.to_string()))),
             SyncAction::Push { new_branch } => {
                 sync::push_checked(&runner, &path, new_branch.as_deref(), confirmed()?)
-                    .map(|()| None)
+                    .map(|()| (None, None))
             }
         }
         .map_err(|error| error.to_string())?;
-        if let Some(receipt) = receipt {
+        if let Some(mut receipt) = receipt {
+            if let Some(previous) = session.sync.receipts.get(&path) {
+                receipt.retain_gone_from(previous);
+            }
             // This is a session cache, not a persistent list of repositories.
             if session.sync.receipts.len() >= 32 {
                 session
@@ -121,10 +128,12 @@ pub(super) async fn synchronize(
             Ok(summary) => SyncResult {
                 view: Some(session.sync.bind(revision, summary, fetched_at)),
                 refresh_error: None,
+                operation_error,
             },
             Err(error) => SyncResult {
                 view: None,
                 refresh_error: Some(error.to_string()),
+                operation_error,
             },
         })
     })

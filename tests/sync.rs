@@ -292,3 +292,125 @@ fn sync_refuses_reference_transaction_hook_and_preserves_cleanup_receipts() {
     assert!(!result[1].deleted);
     assert!(result[1].error.is_some());
 }
+
+#[test]
+fn pull_preserves_ignored_file_and_reports_successful_fetch() {
+    let f = Fixture::new();
+    let runner = GitRunner::resolve().unwrap();
+    let original = git(&f.local, &["rev-parse", "HEAD"]);
+    fs::write(f.local.join(".git/info/exclude"), "runtime.bin\n").unwrap();
+    let local_bytes = b"locally generated\x00\xFF\n";
+    fs::write(f.local.join("runtime.bin"), local_bytes).unwrap();
+    commit(&f.other, "runtime.bin", "tracked upstream");
+    git(&f.other, &["push", "origin", "main"]);
+
+    let status = sync::status(&runner, &f.local).unwrap();
+    assert!(!status.dirty, "the collision is invisible to normal status");
+    let (receipt, refusal) = sync::pull_checked_report(&runner, &f.local, &status).unwrap();
+    assert!(receipt.fetched_at() > 0);
+    assert!(refusal.is_some());
+    assert_eq!(git(&f.local, &["rev-parse", "HEAD"]), original);
+    assert_eq!(fs::read(f.local.join("runtime.bin")).unwrap(), local_bytes);
+    assert_eq!(
+        git(&f.local, &["rev-parse", "refs/remotes/origin/main"]),
+        git(&f.other, &["rev-parse", "HEAD"]),
+    );
+}
+
+#[test]
+fn repeated_fetch_keeps_disappearance_only_while_origin_ref_is_absent() {
+    let f = Fixture::new();
+    let runner = GitRunner::resolve().unwrap();
+    git(&f.local, &["branch", "gone"]);
+    git(&f.local, &["push", "-u", "origin", "gone"]);
+    git(&f.other, &["push", "origin", "--delete", "gone"]);
+    let first = sync::fetch_origin(&runner, &f.local).unwrap();
+    let mut second = sync::fetch_origin(&runner, &f.local).unwrap();
+    second.retain_gone_from(&first);
+    assert_eq!(
+        sync::cleanup_preview(&runner, &f.local, "main", &second)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    git(&f.other, &["push", "origin", "main:gone"]);
+    let mut third = sync::fetch_origin(&runner, &f.local).unwrap();
+    third.retain_gone_from(&second);
+    assert!(
+        sync::cleanup_preview(&runner, &f.local, "main", &third)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn cleanup_refuses_a_detached_linked_worktree() {
+    let f = Fixture::new();
+    let runner = GitRunner::resolve().unwrap();
+    git(&f.local, &["branch", "gone"]);
+    git(&f.local, &["push", "-u", "origin", "gone"]);
+    git(&f.other, &["push", "origin", "--delete", "gone"]);
+    let receipt = sync::fetch_origin(&runner, &f.local).unwrap();
+    let preview = sync::cleanup_preview(&runner, &f.local, "main", &receipt).unwrap();
+    assert_eq!(preview.len(), 1);
+    let linked = f.root.path().join("detached");
+    git(
+        &f.local,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            linked.to_str().unwrap(),
+            "main",
+        ],
+    );
+    let result = sync::cleanup_delete(
+        &runner,
+        &f.local,
+        "main",
+        &receipt,
+        &[("gone".into(), preview[0].tip.clone())],
+    );
+    assert!(result.unwrap_err().to_string().contains("worktree"));
+    assert!(!git(&f.local, &["branch", "--list", "gone"]).is_empty());
+}
+
+#[test]
+fn pull_refuses_unsafe_merge_configuration_before_fetch() {
+    let f = Fixture::new();
+    let runner = GitRunner::resolve().unwrap();
+    let before = git(&f.local, &["rev-parse", "refs/remotes/origin/main"]);
+    commit(&f.other, "remote", "remote");
+    git(&f.other, &["push", "origin", "main"]);
+    git(
+        &f.local,
+        &["config", "gpg.program", "./.git/custom-verification"],
+    );
+    let program = f.local.join(".git/custom-verification");
+    fs::write(&program, "#!/bin/sh\ntouch ran-gpg\n").unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    for (key, setting, explanation) in [
+        ("merge.verifySignatures", "true", "signature verification"),
+        (
+            "merge.verifySignatures",
+            "unknown",
+            "signature verification",
+        ),
+        (
+            "branch.main.mergeOptions",
+            "--verify-signatures",
+            "merge options",
+        ),
+    ] {
+        git(&f.local, &["config", key, setting]);
+        let err = sync::pull_ff_only(&runner, &f.local).err().unwrap();
+        assert!(err.to_string().contains(explanation), "{err}");
+        assert_eq!(
+            git(&f.local, &["rev-parse", "refs/remotes/origin/main"]),
+            before
+        );
+        assert!(!f.local.join("ran-gpg").exists());
+        git(&f.local, &["config", "--unset", key]);
+    }
+}

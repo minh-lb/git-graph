@@ -1,7 +1,7 @@
 // Native Tauri / WebKit smoke and narrated-by-caption walkthrough.
 // The app's real UI drives Git. Only fixture preparation and assertions use CLI.
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFileSync, spawnSync } from 'node:child_process';
 import { writeFileSync, renameSync, readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
@@ -142,7 +142,7 @@ async function choose(selector, name) {
 try {
   await chapter('01  ·  Mở repository bằng hộp chọn thư mục');
   await start();
-  const window = x('search', '--onlyvisible', '--name', '^Git Graph$').trim().split('\n')[0];
+  const window = run('timeout', ['20s', 'xdotool', 'search', '--sync', '--onlyvisible', '--name', '^Git Graph$']).trim().split('\n')[0];
   x('windowfocus', '--sync', window);
   x('key', '--clearmodifiers', 'ctrl+o');
   const picker = run('timeout', ['15s', 'xdotool', 'search', '--sync', '--onlyvisible', '--name', '^Open a Git repository$']).trim().split('\n')[0];
@@ -151,6 +151,9 @@ try {
   await sleep(250);
   x('type', '--clearmodifiers', '--', repo);
   x('key', '--clearmodifiers', 'Return');
+  await sleep(700);
+  const stillOpen = spawnSync('xdotool', ['search', '--onlyvisible', '--name', '^Open a Git repository$'], { encoding: 'utf8' });
+  if (stillOpen.status === 0) x('key', '--clearmodifiers', 'Return');
   await contains('#repo', 'git-graph-demo');
   await contains('#count', '500');
   await sleep(800);

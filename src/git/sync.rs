@@ -41,12 +41,31 @@ pub struct FetchReceipt {
     endpoint: String,
     fetched_at: u64,
     gone: BTreeSet<String>,
+    present: BTreeSet<String>,
 }
 
 impl FetchReceipt {
     /// Seconds since the Unix epoch; only after an explicit successful fetch.
     pub fn fetched_at(&self) -> u64 {
         self.fetched_at
+    }
+
+    /// Renew disappearance evidence only when the same origin was fetched
+    /// again and the previously observed reference is still absent.
+    pub fn retain_gone_from(&mut self, previous: &Self) {
+        if self.directory == previous.directory
+            && self.endpoint == previous.endpoint
+            && self.fetched_at >= previous.fetched_at
+            && self.fetched_at - previous.fetched_at <= 15 * 60
+        {
+            self.gone.extend(
+                previous
+                    .gone
+                    .iter()
+                    .filter(|name| !self.present.contains(*name))
+                    .cloned(),
+            );
+        }
     }
 }
 
@@ -536,6 +555,7 @@ pub fn fetch_origin(runner: &GitRunner, repository: &Path) -> Result<FetchReceip
         endpoint: origin.endpoint,
         fetched_at: now(),
         gone,
+        present: after.into_keys().collect(),
     })
 }
 
@@ -561,6 +581,34 @@ fn checked_clean_branch(
         Error::UnsupportedRepository("current branch has no commits"),
     )?;
     Ok((name, oid, upstream))
+}
+
+fn check_merge_policy(runner: &GitRunner, path: &Path, branch: &str) -> Result<(), Error> {
+    let signatures = runner.run(
+        path,
+        Operation::Config,
+        ["--type=bool", "--get", "merge.verifySignatures"],
+        b"",
+        CAP,
+        &Cancellation::default(),
+    )?;
+    match (signatures.status.code(), signatures.stdout.as_slice()) {
+        (Some(0), b"false\n") | (Some(1), b"") => {}
+        _ => {
+            return Err(Error::UnsupportedRepository(
+                "pull in the terminal to honor Git merge signature verification",
+            ));
+        }
+    }
+    if config_values(runner, path, None, &format!("branch.{branch}.mergeOptions"))?
+        .iter()
+        .any(|value| !value.trim().is_empty())
+    {
+        return Err(Error::UnsupportedRepository(
+            "pull in the terminal to honor configured Git merge options",
+        ));
+    }
+    Ok(())
 }
 
 fn is_ancestor(runner: &GitRunner, path: &Path, a: &ObjectId, b: &ObjectId) -> Result<bool, Error> {
@@ -599,7 +647,8 @@ fn verify_intent(
 }
 
 pub fn pull_ff_only(runner: &GitRunner, repository: &Path) -> Result<FetchReceipt, Error> {
-    pull_impl(runner, repository, None)
+    let (receipt, error) = pull_impl(runner, repository, None)?;
+    error.map_or(Ok(receipt), Err)
 }
 
 pub fn pull_checked(
@@ -607,6 +656,17 @@ pub fn pull_checked(
     repository: &Path,
     expected: &SyncStatus,
 ) -> Result<FetchReceipt, Error> {
+    let (receipt, error) = pull_checked_report(runner, repository, expected)?;
+    error.map_or(Ok(receipt), Err)
+}
+
+/// An error before/during fetch is returned directly. A checkout refusal or
+/// merge failure after fetch retains the successful fetch receipt.
+pub fn pull_checked_report(
+    runner: &GitRunner,
+    repository: &Path,
+    expected: &SyncStatus,
+) -> Result<(FetchReceipt, Option<Error>), Error> {
     pull_impl(runner, repository, Some(expected))
 }
 
@@ -614,7 +674,7 @@ fn pull_impl(
     runner: &GitRunner,
     repository: &Path,
     expected: Option<&SyncStatus>,
-) -> Result<FetchReceipt, Error> {
+) -> Result<(FetchReceipt, Option<Error>), Error> {
     let repo = discover(runner, repository, &Cancellation::default())?;
     let worktree = repo
         .worktree
@@ -623,49 +683,56 @@ fn pull_impl(
     refuse_hook(runner, worktree, "post-merge")?;
     let (branch, oid, upstream) = checked_clean_branch(runner, worktree, repo.object_format)?;
     verify_intent(expected, &branch, &oid, Some(&upstream))?;
+    check_merge_policy(runner, worktree, &branch)?;
     let receipt = fetch_origin(runner, worktree)?;
-    let (current, current_oid, current_upstream) =
-        checked_clean_branch(runner, worktree, repo.object_format)?;
-    if current != branch || current_oid != oid || current_upstream.merge != upstream.merge {
-        return Err(Error::CorruptData(
-            "branch or upstream changed while fetching; retry after checking your work",
-        ));
-    }
-    refuse_hook(runner, worktree, "post-merge")?;
-    let target = tip(runner, worktree, &upstream.refname()?, repo.object_format)?.ok_or(
-        Error::UnsupportedRepository("upstream is missing on origin"),
-    )?;
-    if is_ancestor(runner, worktree, &target, &oid)? {
-        return Ok(receipt);
-    }
-    if !is_ancestor(runner, worktree, &oid, &target)? {
-        return Err(Error::UnsupportedRepository(
-            "local branch and origin diverged; pull would not be a fast-forward",
-        ));
-    }
-    // Git merge still has its independent dirty/fast-forward checks. Another
-    // process manipulating this checkout concurrently is unsupported.
-    let (final_branch, final_tip, final_upstream) =
-        checked_clean_branch(runner, worktree, repo.object_format)?;
-    if final_branch != branch || final_tip != oid || final_upstream.merge != upstream.merge {
-        return Err(Error::UnsupportedRepository(
-            "branch, tip, or upstream changed; refresh status before continuing",
-        ));
-    }
-    local(
-        runner,
-        worktree,
-        SyncCommand::Merge,
-        &[
-            "--ff-only",
-            "--no-autostash",
-            "--no-edit",
-            "--no-stat",
-            "--",
-            target.as_str(),
-        ],
-    )?;
-    Ok(receipt)
+    let result = (|| -> Result<(), Error> {
+        let (current, current_oid, current_upstream) =
+            checked_clean_branch(runner, worktree, repo.object_format)?;
+        if current != branch || current_oid != oid || current_upstream.merge != upstream.merge {
+            return Err(Error::CorruptData(
+                "branch or upstream changed while fetching; retry after checking your work",
+            ));
+        }
+        refuse_hook(runner, worktree, "post-merge")?;
+        let target = tip(runner, worktree, &upstream.refname()?, repo.object_format)?.ok_or(
+            Error::UnsupportedRepository("upstream is missing on origin"),
+        )?;
+        if is_ancestor(runner, worktree, &target, &oid)? {
+            return Ok(());
+        }
+        if !is_ancestor(runner, worktree, &oid, &target)? {
+            return Err(Error::UnsupportedRepository(
+                "local branch and origin diverged; pull would not be a fast-forward",
+            ));
+        }
+        // Git merge still has its independent dirty/fast-forward checks. Another
+        // process manipulating this checkout concurrently is unsupported.
+        let (final_branch, final_tip, final_upstream) =
+            checked_clean_branch(runner, worktree, repo.object_format)?;
+        if final_branch != branch || final_tip != oid || final_upstream.merge != upstream.merge {
+            return Err(Error::UnsupportedRepository(
+                "branch, tip, or upstream changed; refresh status before continuing",
+            ));
+        }
+        check_merge_policy(runner, worktree, &branch)?;
+        check_ref_hook(runner, &repo)?;
+        local(
+            runner,
+            worktree,
+            SyncCommand::Merge,
+            &[
+                "--ff-only",
+                "--no-autostash",
+                "--no-overwrite-ignore",
+                "--no-edit",
+                "--no-stat",
+                "--",
+                target.as_str(),
+            ],
+        )?;
+        Ok(())
+    })();
+    Ok((receipt, result.err()))
 }
 
 pub fn push(
@@ -830,10 +897,56 @@ fn checked_out(runner: &GitRunner, path: &Path) -> Result<BTreeSet<String>, Erro
         &["list", "--porcelain", "-z"],
     )?;
     let mut names = BTreeSet::new();
-    for line in out.split(|b| *b == 0) {
-        if let Some(name) = line.strip_prefix(b"branch ") {
-            names.insert(utf8(name)?.to_owned());
+    let mut directory = None;
+    let mut branch = None;
+    let mut bare = false;
+    let mut unsafe_worktree = false;
+    for field in out.split(|b| *b == 0) {
+        if let Some(path) = field.strip_prefix(b"worktree ") {
+            if directory.is_some() {
+                return Err(Error::CorruptData("unterminated worktree record"));
+            }
+            directory = Some(Path::new(std::ffi::OsStr::from_bytes(path)));
+        } else if let Some(name) = field.strip_prefix(b"branch ") {
+            branch = Some(utf8(name)?.to_owned());
+        } else if field == b"bare" {
+            bare = true;
+        } else if field == b"detached" || field.starts_with(b"prunable") {
+            unsafe_worktree = true;
+        } else if field.is_empty()
+            && let Some(path) = directory.take()
+        {
+            // Native branch deletion also protects the original branch of a
+            // detached worktree mid-rebase/bisect. Refuse any detached or
+            // uninspectable non-bare worktree rather than guessing its state.
+            if !bare {
+                if unsafe_worktree
+                    || !path.is_absolute()
+                    || !path.is_dir()
+                    || rustix::fs::access(
+                        path,
+                        rustix::fs::Access::READ_OK | rustix::fs::Access::EXEC_OK,
+                    )
+                    .is_err()
+                    || branch.is_none()
+                {
+                    return Err(Error::UnsupportedRepository(
+                        "finish any rebase or bisect and check out a branch in each accessible worktree before cleanup",
+                    ));
+                }
+                if let Some(name) = branch.take() {
+                    names.insert(name);
+                }
+            }
+            bare = false;
+            branch = None;
+            unsafe_worktree = false;
         }
+    }
+    if directory.is_some() || names.is_empty() && out.is_empty() {
+        return Err(Error::CorruptData(
+            "missing or unterminated worktree record",
+        ));
     }
     Ok(names)
 }
