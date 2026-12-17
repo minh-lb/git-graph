@@ -120,6 +120,39 @@ impl GitRunner {
         stdout_limit: usize,
         cancellation: &Cancellation,
     ) -> Result<Output, Error> {
+        let command = self.command(directory, operation, args);
+        execute(command, input, stdout_limit, DEFAULT_TIMEOUT, cancellation)
+    }
+
+    pub(crate) fn run_patch(
+        &self,
+        directory: &Path,
+        operation: Operation,
+        args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+        cap: usize,
+        lines: usize,
+        cancellation: &Cancellation,
+    ) -> Result<(Vec<u8>, bool), Error> {
+        let command = self.command(directory, operation, args);
+        match execute_capture(
+            command,
+            b"",
+            cap,
+            Some(lines),
+            DEFAULT_TIMEOUT,
+            cancellation,
+        )? {
+            Capture::Complete(out) => Ok((out.require_success(operation)?.stdout, false)),
+            Capture::Truncated(bytes) => Ok((bytes, true)),
+        }
+    }
+
+    fn command(
+        &self,
+        directory: &Path,
+        operation: Operation,
+        args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+    ) -> Command {
         let mut command = Command::new(&self.executable);
         command
             .current_dir(directory)
@@ -132,7 +165,7 @@ impl GitRunner {
             .arg(operation.name())
             .args(args);
         isolate(&mut command, std::env::vars_os().map(|(key, _)| key));
-        execute(command, input, stdout_limit, DEFAULT_TIMEOUT, cancellation)
+        command
     }
 }
 
@@ -177,13 +210,32 @@ impl Drop for Running {
     }
 }
 
+enum Capture {
+    Complete(Output),
+    Truncated(Vec<u8>),
+}
+
 fn execute(
-    mut command: Command,
-    mut input: &[u8],
+    command: Command,
+    input: &[u8],
     stdout_limit: usize,
     timeout: Duration,
     cancellation: &Cancellation,
 ) -> Result<Output, Error> {
+    match execute_capture(command, input, stdout_limit, None, timeout, cancellation)? {
+        Capture::Complete(out) => Ok(out),
+        Capture::Truncated(_) => unreachable!("strict capture cannot truncate"),
+    }
+}
+
+fn execute_capture(
+    mut command: Command,
+    mut input: &[u8],
+    stdout_limit: usize,
+    mut remaining_lines: Option<usize>,
+    timeout: Duration,
+    cancellation: &Cancellation,
+) -> Result<Capture, Error> {
     if cancellation.is_cancelled() {
         return Err(Error::Cancelled);
     }
@@ -222,7 +274,23 @@ fn execute(
         if start.elapsed() >= timeout {
             return Err(Error::Timeout);
         }
-        let mut progressed = drain(&mut stdout, &mut output, stdout_limit, "Git stdout")?;
+        let mut progressed = if let Some(lines) = remaining_lines.as_mut() {
+            match drain_patch(&mut stdout, &mut output, stdout_limit, lines)? {
+                Some(progressed) => progressed,
+                None => {
+                    // Running's drop kills and reaps the process group. Only
+                    // return text up to the last complete line.
+                    let end = output
+                        .iter()
+                        .rposition(|&b| b == b'\n')
+                        .map_or(0, |i| i + 1);
+                    output.truncate(end);
+                    return Ok(Capture::Truncated(output));
+                }
+            }
+        } else {
+            drain(&mut stdout, &mut output, stdout_limit, "Git stdout")?
+        };
         progressed |= drain(&mut stderr, &mut diagnostics, STDERR_LIMIT, "Git stderr")?;
         if let Some(pipe) = stdin.as_mut() {
             match pipe.write(&input[..input.len().min(PIPE_CHUNK)]) {
@@ -246,11 +314,11 @@ fn execute(
             // Do not reap earlier: a descendant may still hold a pipe open.
             if let Some(status) = child.try_wait()? {
                 running.0 = None;
-                return Ok(Output {
+                return Ok(Capture::Complete(Output {
                     stdout: output,
                     stderr: diagnostics,
                     status,
-                });
+                }));
             }
         }
         if !progressed {
@@ -286,6 +354,42 @@ fn drain(
     }
 }
 
+/// None means a structural patch limit was exceeded intentionally.
+fn drain_patch(
+    pipe: &mut Option<impl Read>,
+    output: &mut Vec<u8>,
+    byte_limit: usize,
+    lines: &mut usize,
+) -> Result<Option<bool>, Error> {
+    let Some(reader) = pipe.as_mut() else {
+        return Ok(Some(false));
+    };
+    let mut buf = [0; PIPE_CHUNK];
+    match reader.read(&mut buf) {
+        Ok(0) => {
+            *pipe = None;
+            Ok(Some(true))
+        }
+        Ok(n) => {
+            let capped = n.min(byte_limit.saturating_sub(output.len()));
+            let mut end = capped;
+            for (index, &byte) in buf[..capped].iter().enumerate() {
+                if *lines == 0 {
+                    end = index;
+                    break;
+                }
+                if byte == b'\n' {
+                    *lines -= 1;
+                }
+            }
+            output.extend_from_slice(&buf[..end]);
+            Ok((end == n).then_some(true))
+        }
+        Err(e) if transient(&e) => Ok(Some(false)),
+        Err(e) => Err(e.into()),
+    }
+}
+
 fn transient(error: &io::Error) -> bool {
     matches!(
         error.kind(),
@@ -314,6 +418,37 @@ fn diagnostic(stderr: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patch_limit_preserves_complete_lines_and_distinguishes_exact_limit() {
+        let timeout = Duration::from_secs(2);
+        let cancel = Cancellation::default();
+        let result = execute_capture(
+            shell("printf 'a\nb\nxxxx'; sleep 30"),
+            b"",
+            8,
+            Some(2),
+            timeout,
+            &cancel,
+        )
+        .unwrap();
+        assert!(matches!(result, Capture::Truncated(bytes) if bytes == b"a\nb\n"));
+        let result =
+            execute_capture(shell("printf 'a\nb\n'"), b"", 4, Some(2), timeout, &cancel).unwrap();
+        assert!(
+            matches!(result, Capture::Complete(out) if out.stdout == b"a\nb\n" && out.status.success())
+        );
+        let result = execute_capture(
+            shell("printf 'line\npartial'; sleep 30"),
+            b"",
+            8,
+            Some(20),
+            timeout,
+            &cancel,
+        )
+        .unwrap();
+        assert!(matches!(result, Capture::Truncated(bytes) if bytes == b"line\n"));
+    }
 
     fn shell(script: &str) -> Command {
         let mut command = Command::new("/bin/sh");
