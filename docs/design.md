@@ -18,7 +18,7 @@ Deferred: automatic refresh, arbitrary commit/branch comparison, checkout, cherr
 | ID | Requirement | Acceptance criteria |
 | --- | --- | --- |
 | FR-01 | Repository discovery | Run from a repository root or nested directory; accept another path; handle linked worktrees, detached HEAD, empty and non-Git directories without crashing. |
-| FR-02 | Commit graph | Render commits newest-first in topological order, with colored lanes and all available parent relationships, including multi-parent merges. Indicate history boundaries. |
+| FR-02 | Commit graph | Render commits in child-before-parent topological order, with colored lanes and all available parent relationships, including multi-parent merges. Indicate history boundaries. |
 | FR-03 | References | Display local branches, remote-tracking branches, commit-pointing tags and HEAD on their actual target commits. Provide a branch selector. |
 | FR-04 | Navigation | Keyboard and mouse support; scroll vertically and horizontally; maintain selection by full commit ID when possible. |
 | FR-05 | Commit details | Show full ID, author, author date, committer date, message, parent IDs and attached refs. |
@@ -131,7 +131,7 @@ Resolve the repository using Git rather than assuming a physical .git directory.
 1. Discover repository location, HEAD state and object format using rev-parse and symbolic-ref.
 2. Enumerate refs using for-each-ref with explicit fields and NUL delimiters; resolve annotated tags to commit targets (ignore or report non-commit tags). Ignore symbolic remote HEAD as an independent branch.
 3. Resolve scope to full commit IDs; validate untrusted revision names with rev-parse --verify --end-of-options and a commit peel. Use the captured IDs for history walking, not mutable ref names.
-4. Load at most limit+1 commits in topological order (extra commit determines whether the limit truncates history). Use a fixed machine-readable format, e.g. `git log --topo-order --no-decorate --no-color --no-show-signature -z --format=%H%x00%P%x00%an%x00%ae%x00%aI%x00%cI%x00%s <resolved IDs> --`. Parse the exact record contract against real Git fixtures; reject malformed structural fields.
+4. Load at most limit+1 commits in topological order (extra commit determines whether the limit truncates history). Use a fixed machine-readable format, e.g. `git log --max-count=N --topo-order --no-decorate --no-color --no-show-signature -z --format=%H%x00%P%x00%an%x00%ae%x00%aI%x00%cI%x00%s <resolved IDs> --`. Here N is limit+1; handle empty scope without invoking log and deduplicate resolved IDs. Parse the exact record contract against real Git fixtures; reject malformed structural fields.
 5. Fetch full message and file/diff detail on demand by full ID, not one subprocess per commit during initial load. Use an explicit parent-to-commit comparison; root uses empty-tree semantics. Default merge diff is first-parent comparison and clearly labeled.
 6. For paths, use NUL-delimited name-status data with rename detection; keep raw pathname bytes separately from sanitized display text. Apply literal pathspecs and end-of-options boundaries when viewing a file. A renamed file diff includes both old and new paths.
 7. Detect shallow repositories and incomplete object history. Mark missing parents as boundaries instead of inventing edges; partial clone missing objects must not trigger implicit fetching. Disable lazy fetch where supported and enforce offline operation for supported Git versions; if this cannot be guaranteed, reject the unsupported repository mode with an explanation.
