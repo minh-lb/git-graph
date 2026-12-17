@@ -15,7 +15,7 @@ The macOS preview is ad-hoc signed (no Apple Developer ID) and not notarized. Ga
 
 ## Use
 
-1. Click **Open repository…** and choose a local Git folder.
+1. Click **Open repository…** and choose a local Git folder. Toggle **Branches** or **Details** in the title bar when you want more room for history.
 2. Pick **All references**, **Current HEAD**, or a branch in the sidebar. Tags jump to their target if it is in the loaded history.
 3. Click a commit to see its parents, message and changed files. Click a file to see its diff. Merge diffs compare with the first parent.
 4. Choose **Dark** or **Light** in the title bar. Git Graph remembers the choice on this device.
@@ -23,11 +23,9 @@ The macOS preview is ad-hoc signed (no Apple Developer ID) and not notarized. Ga
 
 The app reads up to 500 commits per view. It does not modify repositories, access remotes, or send telemetry. Partial/promisor repositories are not supported.
 
-## Video guide
+## Screenshot
 
-[![Git Graph desktop preview](docs/demo/desktop-preview.webp)](docs/demo/desktop-walkthrough.mp4?raw=true)
-
-[Watch or download the walkthrough](docs/demo/desktop-walkthrough.mp4?raw=true). It shows the history graph, a merge diff, search and branch navigation. The clip uses a synthetic repository in the UI test, not a native installation.
+![Git Graph compact desktop layout with commit history and a file diff](docs/demo/desktop-preview.webp)
 
 ## Build from source
 
@@ -73,6 +71,6 @@ npx playwright install chromium --only-shell
 npm run test:browser
 ```
 
-The Rust suite runs real Git repositories. The browser suite tests the desktop UI against a synthetic IPC fixture; it is not a native installer test. The packaging workflow builds DEB and DMG for both x86-64 and ARM64.
+See the [performance report](docs/performance.md) for measurements and reproduction commands. The Rust suite runs real Git repositories. The browser suite tests the desktop UI against a synthetic IPC fixture; it is not a native installer test. The packaging workflow builds DEB and DMG for both x86-64 and ARM64.
 
 [Desktop design](docs/superpowers/specs/2026-12-17-desktop-design.md) · [UI reference](https://github.com/mhutchie/vscode-git-graph)

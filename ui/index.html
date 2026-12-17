@@ -9,8 +9,11 @@
 </head>
 <body>
   <header class="titlebar">
-    <div class="branding"><img src="mark.svg" alt="" width="30" height="30"> Git Graph <span class="local">LOCAL · READ-ONLY</span></div>
-    <div class="actions"><select id="theme" aria-label="Color theme" title="Color theme">
+    <div class="branding"><img src="mark.svg" alt="" width="24" height="24"> Git Graph <span class="local">LOCAL · READ-ONLY</span></div>
+    <div class="actions">
+      <button type="button" id="toggle-refs" aria-label="Toggle branches" aria-controls="refs-panel" aria-pressed="true" disabled>Branches</button>
+      <button type="button" id="toggle-inspector" aria-label="Toggle commit inspector" aria-controls="inspector" aria-pressed="true" disabled>Details</button>
+      <select id="theme" aria-label="Color theme" title="Color theme">
       <option value="dark">Dark</option><option value="light">Light</option>
     </select><button type="button" id="reload" disabled>↻ Reload</button><button type="button" id="open" class="primary">Open repository…</button></div>
   </header>
@@ -22,13 +25,13 @@
     <p role="status" id="welcome-status"></p>
   </main>
   <main id="workspace" hidden>
-    <aside class="sidebar" aria-label="Repository and references">
-      <header><span class="eyebrow">REPOSITORY</span><h1 id="repo"></h1><p id="head"></p></header>
+    <aside id="refs-panel" class="sidebar" aria-label="Repository and references">
+      <header><h1 id="repo"></h1><p id="head"></p></header>
       <nav id="refs" aria-label="Branches and tags"></nav>
     </aside>
     <section class="history" aria-label="Commit history">
       <header class="history-head">
-        <div><span class="eyebrow">REPOSITORY HISTORY</span><h2 id="scope">All references</h2></div>
+        <h2 id="scope">All references</h2>
         <span class="history-count" id="count"></span>
       </header>
       <div class="tools">
@@ -51,7 +54,7 @@
       </div>
     </section>
     <aside id="inspector" class="inspector" aria-label="Commit inspector">
-      <header><span class="eyebrow">INSPECT</span><h2>Commit details</h2></header>
+      <header><h2>Commit details</h2></header>
       <p id="no-selection">Select a commit to see its changes.</p>
       <div id="details" hidden>
         <div class="summary">

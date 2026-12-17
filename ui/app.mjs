@@ -32,6 +32,7 @@ function setBusy(value) {
   busy = value;
   for (const btn of [$('open'), $('start'), ...$('refs').querySelectorAll('button')]) btn.disabled = value;
   $('reload').disabled = value || !snapshot;
+  $('toggle-refs').disabled = $('toggle-inspector').disabled = !snapshot;
   $('history-scroll').setAttribute('aria-busy', value ? 'true' : 'false');
 }
 
@@ -109,7 +110,7 @@ function renderRefs() {
 }
 
 function drawGraph(row, lanes) {
-  const height = row.commit != null ? 34 : row.limits.length ? 22 : 15;
+  const height = row.commit != null ? 26 : row.limits.length ? 18 : 10;
   const middle = height / 2;
   const graph = svg('svg', { width: Math.max(lanes * 16, 37), height, 'aria-hidden': 'true' });
   row.cells.forEach((mask, lane) => {
@@ -199,6 +200,7 @@ function render(previousId) {
   $('footer-repo').textContent = view.directory;
   $('footer-repo').title = view.directory;
   $('scope').textContent = selection.kind === 'branch' ? view.refs[selection.index].name : selection.kind === 'head' ? 'Current HEAD' : 'All references';
+  $('scope').title = $('scope').textContent;
   $('count').textContent = view.commits.length + (view.truncated ? '+' : '') + ' commits';
   $('no-commits').hidden = view.commits.length !== 0;
   labels = new Map();
@@ -334,6 +336,19 @@ async function openPatch(id, index, display, button) {
   } catch (error) {
     if (ticket === patchTicket) $('patch').textContent = errorText(error);
   }
+}
+
+for (const [buttonId, panelId, collapsed] of [
+  ['toggle-refs', 'refs-panel', 'hide-refs'],
+  ['toggle-inspector', 'inspector', 'hide-inspector'],
+]) {
+  const button = $(buttonId);
+  const panel = $(panelId);
+  button.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    $('workspace').classList.toggle(collapsed, panel.hidden);
+    button.setAttribute('aria-pressed', String(!panel.hidden));
+  });
 }
 
 const themeKey = 'git-graph-theme';
