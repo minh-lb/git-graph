@@ -33,6 +33,7 @@ use crate::{
     },
     graph::RowKind,
     plain::{Labels, safe_line, write_row},
+    scope::Picker,
     snapshot::Snapshot,
     viewport::Viewport,
     worker::Worker,
@@ -99,6 +100,7 @@ enum Action {
     Reload,
     Open,
     Back,
+    Branches,
     Vertical(isize),
     Horizontal(i16),
     Page(isize),
@@ -113,6 +115,7 @@ fn translate(event: Event) -> Option<Action> {
             }
             KeyCode::Char('q') if key.modifiers.is_empty() => Some(Action::Quit),
             KeyCode::Char('r') if key.modifiers.is_empty() => Some(Action::Reload),
+            KeyCode::Char('b') if key.modifiers.is_empty() => Some(Action::Branches),
             KeyCode::Enter => Some(Action::Open),
             KeyCode::Esc => Some(Action::Back),
             KeyCode::Up | KeyCode::Char('k') => Some(Action::Vertical(-1)),
@@ -178,6 +181,7 @@ pub(crate) fn run(
     let mut screen = Screen {
         snapshot: None,
         detail: None,
+        branches: None,
         cache: DetailCache::default(),
         labels: None,
         header: String::new(),
@@ -243,7 +247,42 @@ pub(crate) fn run(
             redraw = false;
         }
         if event::poll(Duration::from_millis(50)).map_err(Error::Terminal)? {
-            let action = translate(event::read().map_err(Error::Terminal)?);
+            let input = event::read().map_err(Error::Terminal)?;
+            if let Some(picker) = &mut screen.branches {
+                match input {
+                    Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
+                        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                            return Err(Error::Cancelled);
+                        }
+                        KeyCode::Esc => screen.branches = None,
+                        KeyCode::Up => picker.move_by(-1),
+                        KeyCode::Down => picker.move_by(1),
+                        KeyCode::PageUp => picker.move_by(-(screen.body_height as isize)),
+                        KeyCode::PageDown => picker.move_by(screen.body_height as isize),
+                        KeyCode::Home => picker.move_by(isize::MIN),
+                        KeyCode::End => picker.move_by(isize::MAX),
+                        KeyCode::Backspace => picker.pop(),
+                        KeyCode::Enter => {
+                            if let Some(selected) = picker.selected() {
+                                screen.branches = None;
+                                generation = worker.request(Query::History(selected));
+                                loading_history = true;
+                                screen.status = "Changing scope… showing previous history".into();
+                            }
+                        }
+                        KeyCode::Char(c)
+                            if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT =>
+                        {
+                            picker.push(c)
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+                redraw = true;
+                continue;
+            }
+            let action = translate(input);
             if screen.detail.is_some() {
                 match action {
                     Some(Action::Quit | Action::Back) => {
@@ -275,7 +314,11 @@ pub(crate) fn run(
                 Some(Action::Interrupt) => return Err(Error::Cancelled),
                 Some(Action::Redraw) => redraw = true,
                 Some(Action::Reload) => {
-                    generation = worker.request(Query::History(scope.clone()));
+                    let target = screen
+                        .snapshot
+                        .as_ref()
+                        .map_or(&scope, |snapshot| &snapshot.history.scope);
+                    generation = worker.request(Query::History(target.clone()));
                     loading_history = true;
                     screen.status = if screen.snapshot.is_some() {
                         "Refreshing… showing previous history".into()
@@ -283,6 +326,13 @@ pub(crate) fn run(
                         "Loading history…".into()
                     };
                     redraw = true;
+                }
+                Some(Action::Branches) if !loading_history && screen.body_height > 0 => {
+                    if let Some(snapshot) = &screen.snapshot {
+                        screen.branches =
+                            Some(Picker::new(&snapshot.history.refs, &snapshot.history.scope));
+                        redraw = true;
+                    }
                 }
                 Some(Action::Open) if !loading_history && screen.body_height > 0 => {
                     if let Some(query) = screen.open_detail() {
@@ -311,7 +361,7 @@ fn header(history: &History, repository: &std::path::Path) -> String {
     let scope = match &history.scope {
         Scope::Head => "HEAD".into(),
         Scope::All => "All refs".into(),
-        Scope::Branch(name) => safe_line(name, 60),
+        Scope::Branch(name) => safe_line(&String::from_utf8_lossy(name), 60),
     };
     let name = repository
         .file_name()
@@ -337,6 +387,7 @@ fn header(history: &History, repository: &std::path::Path) -> String {
 struct Screen {
     snapshot: Option<Snapshot>,
     detail: Option<DetailView>,
+    branches: Option<Picker>,
     cache: DetailCache,
     labels: Option<Labels>,
     header: String,
@@ -349,16 +400,27 @@ struct Screen {
 
 impl Screen {
     fn set(&mut self, snapshot: Snapshot) {
-        let selected = self.snapshot.as_ref().and_then(|old| {
-            self.view
-                .selected()
-                .map(|index| &old.history.commits[index].id)
-        });
+        let same_scope = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|old| old.history.scope == snapshot.history.scope);
+        let selected = self
+            .snapshot
+            .as_ref()
+            .filter(|_| same_scope)
+            .and_then(|old| {
+                self.view
+                    .selected()
+                    .map(|index| &old.history.commits[index].id)
+            });
         let mut view = Viewport::new(&snapshot.rows.iter().map(|row| row.kind).collect::<Vec<_>>());
         if let Some(index) = selected.and_then(|id| snapshot.history.index.get(id)) {
             view.select_commit(*index);
         }
         self.view = view;
+        if !same_scope {
+            self.horizontal = 0;
+        }
         self.cache = DetailCache::default();
         self.header = header(&snapshot.history, &snapshot.repository);
         self.labels = Some(Labels::new(&snapshot.history));
@@ -417,6 +479,18 @@ impl Screen {
                 Constraint::Length(1),
             ]).areas(area);
             self.body_height = body.height;
+            if let Some(picker) = &self.branches {
+                frame.render_widget(Paragraph::new(format!("Branches · Filter: {}", safe_line(&picker.query, 120))), header);
+                let lines = picker.visible(usize::from(body.height)).map(|(selected, active, label)| {
+                    let cursor = if selected { '>' } else { ' ' };
+                    let current = if active { '*' } else { ' ' };
+                    Line::from(format!("{cursor} {current} {label}"))
+                }).collect::<Vec<_>>();
+                let content = if lines.is_empty() { Paragraph::new("No matching scopes.") } else { Paragraph::new(lines) };
+                frame.render_widget(content, body);
+                frame.render_widget(Paragraph::new("Enter: apply · ↑↓: move · Esc: cancel · *: current"), footer);
+                return;
+            }
             if let (Some(detail), Some(snapshot)) = (&mut self.detail, &self.snapshot) {
                 frame.render_widget(Paragraph::new("Commit details"), header);
                 frame.render_widget(Paragraph::new("Esc/q: graph · ↑↓: scroll · r: retry"), footer);
@@ -442,7 +516,7 @@ impl Screen {
             self.body_height = body.height;
             self.view.resize(usize::from(body.height));
             frame.render_widget(Paragraph::new(self.header.as_str()), header);
-            frame.render_widget(Paragraph::new("q: quit · r: reload · ↑↓: select · Enter: detail · ←→: pan"), footer);
+            frame.render_widget(Paragraph::new("q: quit · r: reload · b: branches · ↑↓: select · Enter: detail"), footer);
             if self.snapshot.is_some() {
                 frame.render_widget(Paragraph::new(self.status.as_str()), status);
             }

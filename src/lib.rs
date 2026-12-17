@@ -5,6 +5,9 @@ pub mod error;
 pub mod git;
 pub mod graph;
 pub mod plain;
+mod scope;
+#[cfg(test)]
+mod scope_tests;
 mod snapshot;
 mod terminal;
 mod viewport;

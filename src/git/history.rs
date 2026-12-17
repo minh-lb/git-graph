@@ -262,7 +262,7 @@ fn scope_ids(scope: &Scope, head: &Head, refs: &[Reference]) -> Result<Vec<Objec
                 .collect())
         }
         Scope::Branch(name) => {
-            let name_bytes = name.as_bytes();
+            let name_bytes = name.as_slice();
             let full = name_bytes.starts_with(b"refs/");
             let mut matching = refs.iter().filter(|r| {
                 let prefix: &[u8] = match r.kind {
@@ -307,8 +307,8 @@ fn metadata(bytes: &[u8]) -> String {
     output
 }
 
-fn safe_label(name: &str) -> String {
-    metadata(name.as_bytes()).chars().take(120).collect()
+fn safe_label(name: &[u8]) -> String {
+    metadata(name).chars().take(120).collect()
 }
 
 fn parse_log(bytes: &[u8], format: ObjectFormat, cap: usize) -> Result<Vec<Commit>, Error> {
