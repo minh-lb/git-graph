@@ -26,10 +26,12 @@ use crate::{
     cli::DisplayOptions,
     criteria::{Filter, Search, Text},
     detail::{self, DetailCache},
+    diff_view::{self, Cache as DiffCache, Data as DiffData, View as DiffView},
     domain::{BoundaryReason, Head, History, ObjectId, Scope},
     error::Error,
     git::{
         detail::message,
+        diff::{self, Base, ChangedFile},
         process::{Cancellation, GitRunner},
     },
     graph::RowKind,
@@ -104,11 +106,13 @@ enum Action {
     Branches,
     Search,
     Filter,
+    Diff,
+    Focus,
     Match(bool),
     Vertical(isize),
     Horizontal(i16),
     Page(isize),
-    Click(u16),
+    Click(u16, u16),
 }
 
 fn translate(event: Event) -> Option<Action> {
@@ -122,6 +126,8 @@ fn translate(event: Event) -> Option<Action> {
             KeyCode::Char('b') if key.modifiers.is_empty() => Some(Action::Branches),
             KeyCode::Char('/') => Some(Action::Search),
             KeyCode::Char('f') if key.modifiers.is_empty() => Some(Action::Filter),
+            KeyCode::Char('d') if key.modifiers.is_empty() => Some(Action::Diff),
+            KeyCode::Tab | KeyCode::BackTab => Some(Action::Focus),
             KeyCode::Char('n') if key.modifiers.is_empty() => Some(Action::Match(false)),
             KeyCode::Char('N')
                 if key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT =>
@@ -142,7 +148,7 @@ fn translate(event: Event) -> Option<Action> {
         },
         Event::Resize(_, _) => Some(Action::Redraw),
         Event::Mouse(mouse) => match mouse.kind {
-            MouseEventKind::Down(MouseButton::Left) => Some(Action::Click(mouse.row)),
+            MouseEventKind::Down(MouseButton::Left) => Some(Action::Click(mouse.row, mouse.column)),
             MouseEventKind::ScrollUp => Some(Action::Vertical(-3)),
             MouseEventKind::ScrollDown => Some(Action::Vertical(3)),
             MouseEventKind::ScrollLeft => Some(Action::Horizontal(-4)),
@@ -156,11 +162,14 @@ fn translate(event: Event) -> Option<Action> {
 enum Query {
     History(Scope),
     Detail(PathBuf, ObjectId),
+    Files(PathBuf, ObjectId, Base),
+    Patch(PathBuf, ObjectId, Base, usize, ChangedFile),
 }
 
 enum Loaded {
     History(Box<Snapshot>),
     Detail(ObjectId, String),
+    Diff(ObjectId, Option<usize>, DiffData),
 }
 
 struct DetailView {
@@ -187,12 +196,25 @@ pub(crate) fn run(
             let runner = GitRunner::resolve()?;
             message(&runner, &path, &id, cancel).map(|text| Loaded::Detail(id, text))
         }
+        Query::Files(path, id, base) => {
+            let runner = GitRunner::resolve()?;
+            diff::changes(&runner, &path, &id, &base, cancel)
+                .map(|files| Loaded::Diff(id, None, DiffData::Files(files)))
+        }
+        Query::Patch(path, id, base, index, file) => {
+            let runner = GitRunner::resolve()?;
+            diff::patch(&runner, &path, &id, &base, &file, cancel)
+                .map(|patch| Loaded::Diff(id, Some(index), DiffData::Patch(patch)))
+        }
     })?;
     let mut generation = worker.request(Query::History(scope.clone()));
     let mut loading_history = true;
     let mut screen = Screen {
         snapshot: None,
         detail: None,
+        diff: None,
+        diff_cache: DiffCache::default(),
+        diff_split: None,
         branches: None,
         editor: None,
         filter: Filter::default(),
@@ -238,6 +260,20 @@ pub(crate) fn run(
                                 screen.cache.insert(id, body.clone());
                                 detail.message = Some(body);
                             }
+                        }
+                    }
+                    Ok(Loaded::Diff(id, index, data)) => {
+                        if screen.diff.as_ref().is_some_and(|view| {
+                            view.id == id && index.is_none_or(|i| i == view.selected)
+                        }) {
+                            screen.diff_cache.insert(id, index, data.clone());
+                            screen.apply_diff(index, data);
+                        }
+                    }
+                    Err(error) if screen.diff.is_some() => {
+                        if let Some(view) = &mut screen.diff {
+                            view.pending = false;
+                            view.error = Some(safe_line(&error.to_string(), 240));
                         }
                     }
                     Err(error) if screen.detail.is_some() => {
@@ -315,6 +351,27 @@ pub(crate) fn run(
                 continue;
             }
             let action = translate(input);
+            if screen.diff.is_some() {
+                match action {
+                    Some(Action::Back | Action::Quit) => {
+                        generation = worker.cancel();
+                        screen.diff = None;
+                    }
+                    Some(Action::Interrupt) => return Err(Error::Cancelled),
+                    Some(action) if screen.body_height > 0 => {
+                        let (cancel, query) = screen.diff_action(action);
+                        if cancel {
+                            generation = worker.cancel();
+                        }
+                        if let Some(query) = query {
+                            generation = worker.request(query);
+                        }
+                    }
+                    _ => {}
+                }
+                redraw |= action.is_some();
+                continue;
+            }
             if screen.detail.is_some() {
                 match action {
                     Some(Action::Quit | Action::Back) => {
@@ -326,6 +383,15 @@ pub(crate) fn run(
                         if screen.detail.as_ref().is_some_and(|d| d.error.is_some()) =>
                     {
                         if let Some(query) = screen.open_detail() {
+                            generation = worker.request(query);
+                        }
+                    }
+                    Some(Action::Diff)
+                        if screen.detail.as_ref().is_some_and(|detail| {
+                            detail.message.is_some() || detail.error.is_some()
+                        }) =>
+                    {
+                        if let Some(query) = screen.open_diff() {
                             generation = worker.request(query);
                         }
                     }
@@ -394,6 +460,12 @@ pub(crate) fn run(
                         redraw = true;
                     }
                 }
+                Some(Action::Diff) if !loading_history && screen.body_height > 0 => {
+                    if let Some(query) = screen.open_diff() {
+                        generation = worker.request(query);
+                    }
+                    redraw = true;
+                }
                 Some(Action::Open) if !loading_history && screen.body_height > 0 => {
                     if let Some(query) = screen.open_detail() {
                         generation = worker.request(query);
@@ -456,6 +528,9 @@ enum Editor {
 struct Screen {
     snapshot: Option<Snapshot>,
     detail: Option<DetailView>,
+    diff: Option<DiffView>,
+    diff_cache: DiffCache,
+    diff_split: Option<u16>,
     branches: Option<Picker>,
     editor: Option<Editor>,
     filter: Filter,
@@ -494,6 +569,7 @@ impl Screen {
             self.prefilter_selection = None;
         }
         self.cache = DetailCache::default();
+        self.diff_cache = DiffCache::default();
         self.header = header(&snapshot.history, &snapshot.repository);
         self.labels = Some(Labels::new(&snapshot.history));
         self.snapshot = Some(snapshot);
@@ -600,6 +676,130 @@ impl Screen {
         pending.then(|| Query::Detail(snapshot.repository.clone(), id.clone()))
     }
 
+    fn open_diff(&mut self) -> Option<Query> {
+        let snapshot = self.snapshot.as_ref()?;
+        let commit = &snapshot.history.commits[self.view.selected()?];
+        let id = commit.id.clone();
+        let base = Base::for_commit(&snapshot.history, commit);
+        let path = snapshot.repository.clone();
+        self.diff = Some(DiffView::new(id.clone(), base.clone()));
+        if base == Base::Unavailable {
+            if let Some(view) = &mut self.diff {
+                view.pending = false;
+            }
+            return None;
+        }
+        if let Some(files) = self.diff_cache.get(&id, None) {
+            self.apply_diff(None, files);
+            return None;
+        }
+        Some(Query::Files(path, id, base))
+    }
+
+    fn apply_diff(&mut self, index: Option<usize>, data: DiffData) {
+        let Some(view) = &mut self.diff else {
+            return;
+        };
+        match (index, data) {
+            (None, DiffData::Files(files)) => {
+                view.files = Some(files);
+                view.pending = false;
+            }
+            (Some(index), DiffData::Patch(patch)) => {
+                view.accept_patch(index, patch);
+            }
+            _ => {}
+        }
+    }
+
+    fn diff_action(&mut self, action: Action) -> (bool, Option<Query>) {
+        let Some(view) = &mut self.diff else {
+            return (false, None);
+        };
+        let Some(snapshot) = &self.snapshot else {
+            return (false, None);
+        };
+        match action {
+            Action::Focus => view.focused_patch = !view.focused_patch,
+            Action::Vertical(amount) | Action::Page(amount) => {
+                let delta = if matches!(action, Action::Page(_)) {
+                    amount * self.body_height as isize
+                } else {
+                    amount
+                };
+                if view.focused_patch {
+                    view.scroll = view.scroll.saturating_add_signed(delta);
+                } else if view.move_file(delta, usize::from(self.body_height)) {
+                    return (true, None);
+                }
+            }
+            Action::Click(row, col) => {
+                if self.diff_split.is_some_and(|split| col >= split) {
+                    view.focused_patch = true;
+                } else if row > 0
+                    && row <= self.body_height
+                    && (!view.focused_patch || self.diff_split.is_some())
+                {
+                    view.focused_patch = false;
+                    let height = usize::from(self.body_height);
+                    let top = (view.selected + 1).saturating_sub(height);
+                    let chosen = top + usize::from(row - 1);
+                    if view
+                        .files
+                        .as_ref()
+                        .is_some_and(|files| chosen < files.len())
+                        && view.move_file(chosen as isize - view.selected as isize, height)
+                    {
+                        return (true, None);
+                    }
+                }
+            }
+            Action::Open | Action::Reload if view.base != Base::Unavailable => {
+                if view.files.is_none() {
+                    if view.error.take().is_some() {
+                        view.pending = true;
+                        return (
+                            false,
+                            Some(Query::Files(
+                                snapshot.repository.clone(),
+                                view.id.clone(),
+                                view.base.clone(),
+                            )),
+                        );
+                    }
+                } else if let Some(file) = view
+                    .files
+                    .as_ref()
+                    .and_then(|files| files.get(view.selected))
+                    .cloned()
+                {
+                    view.focused_patch = true;
+                    view.error = None;
+                    if let Some(DiffData::Patch(patch)) =
+                        self.diff_cache.get(&view.id, Some(view.selected))
+                    {
+                        view.accept_patch(view.selected, patch);
+                    } else {
+                        view.patch = None;
+                        view.pending = true;
+                        return (
+                            false,
+                            Some(Query::Patch(
+                                snapshot.repository.clone(),
+                                view.id.clone(),
+                                view.base.clone(),
+                                view.selected,
+                                file,
+                            )),
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+        (false, None)
+    }
+
     fn scroll_detail(&mut self, delta: isize) {
         if let Some(detail) = &mut self.detail {
             detail.scroll = u16::try_from((detail.scroll as usize).saturating_add_signed(delta))
@@ -621,7 +821,7 @@ impl Screen {
             Action::Horizontal(delta) => {
                 self.horizontal = self.horizontal.saturating_add_signed(delta)
             }
-            Action::Click(row) if row > 0 => self.view.click(usize::from(row - 1)),
+            Action::Click(row, _) if row > 0 => self.view.click(usize::from(row - 1)),
             _ => {}
         }
     }
@@ -646,6 +846,96 @@ impl Screen {
             ])
             .areas(area);
             self.body_height = body.height;
+            self.diff_split = None;
+            if let Some(view) = &mut self.diff {
+                frame.render_widget(Paragraph::new(view.base_label()), header);
+                frame.render_widget(
+                    Paragraph::new("Esc/q: back · Tab: files/patch · Enter: open · ↑↓: move"),
+                    footer,
+                );
+                if view.base == Base::Unavailable {
+                    frame.render_widget(
+                        Paragraph::new("Cannot diff without an available parent."),
+                        body,
+                    );
+                    return;
+                }
+                if let Some(error) = &view.error {
+                    frame.render_widget(
+                        Paragraph::new(format!("Diff failed: {error} · r: retry")),
+                        status,
+                    );
+                } else if view.pending {
+                    frame.render_widget(Paragraph::new("Loading diff…"), status);
+                } else if view.patch.as_ref().is_some_and(|patch| patch.truncated) {
+                    frame.render_widget(
+                        Paragraph::new("Patch truncated at the byte or line limit."),
+                        status,
+                    );
+                }
+                let (left, right) = if area.width >= 100 {
+                    let [left, right] =
+                        Layout::horizontal([Constraint::Length(34), Constraint::Fill(1)])
+                            .areas(body);
+                    self.diff_split = Some(right.x);
+                    (Some(left), Some(right))
+                } else if view.focused_patch {
+                    (None, Some(body))
+                } else {
+                    (Some(body), None)
+                };
+                if let Some(left) = left {
+                    let height = usize::from(left.height);
+                    let top = (view.selected + 1).saturating_sub(height);
+                    let lines = view
+                        .files
+                        .as_ref()
+                        .map(|files| {
+                            files
+                                .iter()
+                                .enumerate()
+                                .skip(top)
+                                .take(height)
+                                .map(|(index, file)| {
+                                    let marker = if index == view.selected { '>' } else { ' ' };
+                                    Line::from(format!("{marker} {}", diff_view::file_label(file)))
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    let text = if lines.is_empty() {
+                        Paragraph::new(if view.files.is_some() {
+                            "No changed files."
+                        } else {
+                            "Changed files"
+                        })
+                    } else {
+                        Paragraph::new(lines)
+                    };
+                    frame.render_widget(text, left);
+                }
+                if let Some(right) = right {
+                    let text = match &view.patch {
+                        Some(patch) if patch.binary => "Binary file changed.
+"
+                        .into(),
+                        Some(patch) if patch.text.is_empty() => "No textual changes.
+"
+                        .into(),
+                        Some(patch) => patch.text.as_str().into(),
+                        None => std::borrow::Cow::Borrowed(
+                            "Choose a file and press Enter to load its patch.",
+                        ),
+                    };
+                    let paragraph = Paragraph::new(text).wrap(Wrap { trim: false });
+                    let max = paragraph
+                        .line_count(right.width)
+                        .saturating_sub(usize::from(right.height));
+                    view.scroll = view.scroll.min(max).min(u16::MAX as usize);
+                    frame.render_widget(paragraph.scroll((view.scroll as u16, 0)), right);
+                }
+                return;
+            }
             if let Some(editor) = &self.editor {
                 let lines = match editor {
                     Editor::Search(text) => {
@@ -724,7 +1014,7 @@ impl Screen {
             if let (Some(detail), Some(snapshot)) = (&mut self.detail, &self.snapshot) {
                 frame.render_widget(Paragraph::new("Commit details"), header);
                 frame.render_widget(
-                    Paragraph::new("Esc/q: graph · ↑↓: scroll · r: retry"),
+                    Paragraph::new("Esc/q: graph · d: diff · ↑↓: scroll · r: retry"),
                     footer,
                 );
                 let text = detail::text(&snapshot.history, detail.index, detail.message.as_deref());
@@ -757,7 +1047,7 @@ impl Screen {
             frame.render_widget(Paragraph::new(self.header.as_str()), header);
             frame.render_widget(
                 Paragraph::new(
-                    "q: quit · r: reload · b: branches · /: search · f: filter · Enter: detail",
+                    "q: quit · d diff · r reload · b branches · / search · f filter · Enter: detail",
                 ),
                 footer,
             );
