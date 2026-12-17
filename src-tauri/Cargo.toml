@@ -3,7 +3,7 @@ name = "git-graph-desktop"
 version = "0.2.0"
 edition = "2024"
 publish = false
-description = "Read-only visual explorer for local Git repositories"
+description = "Visual history and branch management for Git repositories"
 
 [[bin]]
 name = "git-graph-desktop"

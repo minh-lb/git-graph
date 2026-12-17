@@ -9,8 +9,12 @@
 </head>
 <body>
   <header class="titlebar">
-    <div class="branding"><img src="mark.svg" alt="" width="30" height="30"> Git Graph <span class="local">LOCAL · READ-ONLY</span></div>
-    <div class="actions"><select id="theme" aria-label="Color theme" title="Color theme">
+    <div class="branding"><img src="mark.svg" alt="" width="24" height="24"> Git Graph</div>
+    <div class="actions">
+      <button type="button" id="toggle-refs" aria-label="Toggle branches" aria-controls="refs-panel" aria-pressed="true" disabled>Branches</button>
+      <button type="button" id="toggle-inspector" aria-label="Toggle commit inspector" aria-controls="inspector" aria-pressed="true" disabled>Details</button>
+      <button type="button" id="manage-branches" disabled>Manage branches</button>
+      <select id="theme" aria-label="Color theme" title="Color theme">
       <option value="dark">Dark</option><option value="light">Light</option>
     </select><button type="button" id="reload" disabled>↻ Reload</button><button type="button" id="open" class="primary">Open repository…</button></div>
   </header>
@@ -22,14 +26,20 @@
     <p role="status" id="welcome-status"></p>
   </main>
   <main id="workspace" hidden>
-    <aside class="sidebar" aria-label="Repository and references">
-      <header><span class="eyebrow">REPOSITORY</span><h1 id="repo"></h1><p id="head"></p></header>
+    <aside id="refs-panel" class="sidebar" aria-label="Repository and references">
+      <header><h1 id="repo"></h1><p id="head"></p></header>
       <nav id="refs" aria-label="Branches and tags"></nav>
     </aside>
     <section class="history" aria-label="Commit history">
       <header class="history-head">
-        <div><span class="eyebrow">REPOSITORY HISTORY</span><h2 id="scope">All references</h2></div>
-        <span class="history-count" id="count"></span>
+        <h2 id="scope">All branches</h2>
+        <div class="scope-controls">
+          <select id="branch-scope" aria-label="Graph branch" title="Choose a branch to show">
+            <option value="">All branches</option>
+          </select>
+          <label title="Include origin refs already stored here; this does not fetch"><input id="include-origin" type="checkbox"> Include origin</label>
+          <span class="history-count" id="count"></span>
+        </div>
       </header>
       <div class="tools">
         <label class="search"> <span aria-hidden="true">⌕</span><input type="search" placeholder="Search loaded commits…" aria-label="Search loaded commits" id="query"></label>
@@ -51,7 +61,7 @@
       </div>
     </section>
     <aside id="inspector" class="inspector" aria-label="Commit inspector">
-      <header><span class="eyebrow">INSPECT</span><h2>Commit details</h2></header>
+      <header><h2>Commit details</h2></header>
       <p id="no-selection">Select a commit to see its changes.</p>
       <div id="details" hidden>
         <div class="summary">
@@ -74,6 +84,23 @@
       </div>
     </aside>
   </main>
-  <footer><span id="footer-repo">No repository open</span><span>Offline workspace</span></footer>
+  <dialog id="branch-dialog" aria-labelledby="branch-title">
+    <form id="branch-form">
+      <h2 id="branch-title">Manage branches</h2>
+      <p id="branch-repo" class="branch-help"></p>
+      <div class="branch-options">
+        <label>Action<select id="branch-action"><option value="create">Create</option><option value="rename">Rename</option><option value="delete">Delete</option></select></label>
+        <label>Destination<select id="branch-target"><option value="local">Local</option><option value="origin">origin</option></select></label>
+      </div>
+      <label id="branch-name-label">Branch name<input id="branch-name" list="branch-suggestions" required maxlength="255" autocomplete="off"></label>
+      <datalist id="branch-suggestions"></datalist>
+      <label id="branch-new-label" hidden>New branch name<input id="branch-new-name" maxlength="255" autocomplete="off"></label>
+      <p id="branch-help" class="branch-help"></p>
+      <label id="branch-confirm-label" class="branch-confirm" hidden><input id="branch-confirm" type="checkbox"> <span id="branch-confirm-text"></span></label>
+      <p id="branch-status" role="alert"></p>
+      <div class="branch-actions"><button id="branch-cancel" type="button">Cancel</button><button id="branch-apply" class="primary" type="submit">Create branch</button></div>
+    </form>
+  </dialog>
+  <footer><span id="footer-repo">No repository open</span><span>Local history</span></footer>
 </body>
 </html>

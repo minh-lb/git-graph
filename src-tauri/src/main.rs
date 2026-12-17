@@ -2,7 +2,10 @@ use std::sync::{Arc, Mutex};
 
 use git_graph::{
     explorer::{Detail, Explorer, Patch, View},
-    git::process::GitRunner,
+    git::{
+        branches::{self, BranchAction, BranchTarget},
+        process::GitRunner,
+    },
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, Theme, WebviewWindow};
@@ -17,11 +20,12 @@ struct Session {
 type Shared = Arc<Mutex<Session>>;
 
 #[derive(Deserialize, Serialize, Clone, Copy)]
-#[serde(tag = "kind", content = "index", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 enum Selection {
     All,
     Head,
-    Branch(usize),
+    Branch { index: usize },
+    Origin { include: bool },
     Reload,
 }
 
@@ -105,21 +109,99 @@ async fn load_history(
         let explorer = match selection {
             Selection::All => current.rescope(&runner, None),
             Selection::Head => current.head(&runner),
-            Selection::Branch(index) => current.rescope(&runner, Some(index)),
+            Selection::Branch { index } => current.rescope(&runner, Some(index)),
+            Selection::Origin { include } => current.set_origin(&runner, include),
             Selection::Reload => current.reload(&runner),
         }
         .map_err(|error| error.to_string())?;
-        let active = explorer
-            .scope_index()
-            .map(Selection::Branch)
-            .unwrap_or_else(|| {
-                if explorer.is_head() {
-                    Selection::Head
-                } else {
-                    Selection::All
-                }
-            });
+        let active = active_selection(&explorer);
         session.replace(explorer, active)
+    })
+    .await
+}
+
+fn active_selection(explorer: &Explorer) -> Selection {
+    explorer.scope_index().map_or_else(
+        || {
+            if explorer.is_head() {
+                Selection::Head
+            } else {
+                Selection::All
+            }
+        },
+        |index| Selection::Branch { index },
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BranchEdit {
+    action: BranchAction,
+    target: BranchTarget,
+    name: String,
+    new_name: Option<String>,
+    commit: Option<String>,
+    confirmed: bool,
+}
+
+#[derive(Serialize)]
+struct BranchResult {
+    snapshot: Option<Snapshot>,
+    refresh_error: Option<String>,
+}
+
+#[tauri::command]
+async fn mutate_branch(
+    state: State<'_, Shared>,
+    revision: u64,
+    change: BranchEdit,
+) -> Reply<BranchResult> {
+    let destructive = change.action == BranchAction::Delete
+        || (change.target == BranchTarget::Origin && change.action == BranchAction::Rename);
+    if destructive && !change.confirmed {
+        return Err("Confirm the branch change first.".into());
+    }
+    work(state.inner().clone(), move |session, runner| {
+        let current = session.current(revision)?;
+        if change.action == BranchAction::Create
+            && !change
+                .commit
+                .as_deref()
+                .is_some_and(|id| current.contains_commit(id))
+        {
+            return Err("Select a commit from the loaded history first.".into());
+        }
+        branches::apply(
+            &runner,
+            current.path(),
+            change.target,
+            change.action,
+            &change.name,
+            change.new_name.as_deref(),
+            change.commit.as_deref(),
+        )
+        .map_err(|error| error.to_string())?;
+
+        // Keep mutation success distinct from a refresh failure. A selected
+        // branch may have been renamed or removed, so retry with all branches.
+        let refresh = current
+            .reload(&runner)
+            .or_else(|_| current.rescope(&runner, None))
+            .map_err(|error| error.to_string())
+            .and_then(|explorer| {
+                let active = active_selection(&explorer);
+                session.replace(explorer, active)
+            });
+        match refresh {
+            Ok(snapshot) => Ok(BranchResult {
+                snapshot: Some(snapshot),
+                refresh_error: None,
+            }),
+            Err(error) => Ok(BranchResult {
+                snapshot: None,
+                refresh_error: Some(error),
+            }),
+        }
     })
     .await
 }
@@ -178,7 +260,8 @@ fn main() {
             load_history,
             commit_detail,
             file_patch,
-            set_color_theme
+            set_color_theme,
+            mutate_branch
         ])
         .run(tauri::generate_context!())
     {

@@ -6,7 +6,8 @@
   "scripts": {
     "desktop": "tauri",
     "test": "node --test tests/ui/model.test.mjs",
-    "test:browser": "node tests/ui/smoke.mjs"
+    "test:browser": "node tests/ui/smoke.mjs",
+    "test:perf": "node tests/ui/performance.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1",

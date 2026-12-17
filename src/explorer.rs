@@ -23,6 +23,7 @@ use crate::{
 pub struct Explorer {
     path: PathBuf,
     history: History,
+    include_origin: bool,
 }
 
 #[derive(Serialize)]
@@ -30,6 +31,7 @@ pub struct View {
     pub repository: String,
     pub directory: String,
     pub head: String,
+    pub include_origin: bool,
     pub refs: Vec<RefView>,
     pub commits: Vec<CommitView>,
     pub rows: Vec<GraphRow>,
@@ -88,25 +90,59 @@ pub struct Patch {
 
 impl Explorer {
     pub fn open(runner: &GitRunner, path: &Path, scope: Option<Scope>) -> Result<Self, Error> {
+        let include_origin = matches!(
+            scope,
+            Some(Scope::Branches {
+                include_origin: true
+            })
+        );
+        Self::read(
+            runner,
+            path,
+            scope.unwrap_or(Scope::Branches { include_origin }),
+            include_origin,
+        )
+    }
+
+    fn read(
+        runner: &GitRunner,
+        path: &Path,
+        scope: Scope,
+        include_origin: bool,
+    ) -> Result<Self, Error> {
         let cancellation = Cancellation::default();
         let repo = discover(runner, path, &cancellation)?;
-        let history = load_history(
-            runner,
-            &repo,
-            scope.unwrap_or(Scope::All),
-            HistoryLimit::DEFAULT,
-            &cancellation,
-        )?;
+        let mut history = load_history(runner, &repo, scope, HistoryLimit::DEFAULT, &cancellation)?;
+        history.refs.retain(|reference| {
+            reference.kind != RefKind::Remote || (include_origin && reference.is_origin())
+        });
         let path = repo.worktree.unwrap_or(repo.git_dir);
-        Ok(Self { path, history })
+        Ok(Self {
+            path,
+            history,
+            include_origin,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn contains_commit(&self, id: &str) -> bool {
+        self.commit(id).is_ok()
     }
 
     pub fn reload(&self, runner: &GitRunner) -> Result<Self, Error> {
-        Self::open(runner, &self.path, Some(self.history.scope.clone()))
+        Self::read(
+            runner,
+            &self.path,
+            self.history.scope.clone(),
+            self.include_origin,
+        )
     }
 
     pub fn head(&self, runner: &GitRunner) -> Result<Self, Error> {
-        Self::open(runner, &self.path, Some(Scope::Head))
+        Self::read(runner, &self.path, Scope::Head, self.include_origin)
     }
 
     pub fn rescope(&self, runner: &GitRunner, branch: Option<usize>) -> Result<Self, Error> {
@@ -119,8 +155,22 @@ impl Explorer {
                     .map(|reference| Scope::Branch(reference.name.clone()))
                     .ok_or_else(|| Error::InvalidRef("select a loaded branch".into()))
             })
-            .transpose()?;
-        Self::open(runner, &self.path, scope)
+            .transpose()?
+            .unwrap_or(Scope::Branches {
+                include_origin: self.include_origin,
+            });
+        Self::read(runner, &self.path, scope, self.include_origin)
+    }
+
+    pub fn set_origin(&self, runner: &GitRunner, include_origin: bool) -> Result<Self, Error> {
+        let scope = match &self.history.scope {
+            Scope::Head => Scope::Head,
+            Scope::Branch(name) if include_origin || !name.starts_with(b"refs/remotes/") => {
+                self.history.scope.clone()
+            }
+            _ => Scope::Branches { include_origin },
+        };
+        Self::read(runner, &self.path, scope, include_origin)
     }
 
     pub fn is_head(&self) -> bool {
@@ -177,6 +227,7 @@ impl Explorer {
             ),
             directory: safe_line(&self.path.to_string_lossy(), 4096),
             head,
+            include_origin: self.include_origin,
             refs,
             commits: self
                 .history

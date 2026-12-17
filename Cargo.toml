@@ -3,7 +3,7 @@ name = "git-graph"
 version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
-description = "Read-only Git history core for the Git Graph desktop app"
+description = "Git history and branch tools for the Git Graph desktop app"
 publish = false
 
 [dependencies]

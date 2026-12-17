@@ -20,6 +20,7 @@ const svg = (tag, attributes) => {
 const errorText = error => typeof error === 'string' ? error : error?.message ?? 'Unexpected error';
 let snapshot, busy = false, selected = -1, detailTicket = 0, patchTicket = 0;
 let rows = [], hits = [], labels = new Map();
+let refreshNeeded = false;
 let savedFilter = ['', '', ''];
 
 function feedback(text) {
@@ -32,6 +33,9 @@ function setBusy(value) {
   busy = value;
   for (const btn of [$('open'), $('start'), ...$('refs').querySelectorAll('button')]) btn.disabled = value;
   $('reload').disabled = value || !snapshot;
+  $('toggle-refs').disabled = $('toggle-inspector').disabled = !snapshot;
+  $('branch-scope').disabled = $('include-origin').disabled = value || !snapshot;
+  $('manage-branches').disabled = value || !snapshot || refreshNeeded;
   $('history-scroll').setAttribute('aria-busy', value ? 'true' : 'false');
 }
 
@@ -44,6 +48,7 @@ async function switchView(request, { preserve = false, newRepo = false } = {}) {
     const result = await request();
     if (result) {
       snapshot = result;
+      refreshNeeded = false;
       if (newRepo) {
         $('query').value = '';
         $('author').value = $('from').value = $('through').value = '';
@@ -57,6 +62,7 @@ async function switchView(request, { preserve = false, newRepo = false } = {}) {
     feedback(errorText(error));
     return false;
   } finally {
+    syncScopeControls();
     setBusy(false);
   }
 }
@@ -77,7 +83,7 @@ function scopeButton(name, selection, cls = '') {
 
 function renderRefs() {
   const nav = $('refs');
-  nav.replaceChildren(scopeButton('All references', { kind: 'all' }, 'scope-button'), scopeButton('Current HEAD', { kind: 'head' }, 'scope-button'));
+  nav.replaceChildren(scopeButton('All branches', { kind: 'all' }, 'scope-button'), scopeButton('Current HEAD', { kind: 'head' }, 'scope-button'));
   for (const [kind, title] of [['branch', 'Local branches'], ['remote', 'Remote branches'], ['tag', 'Tags']]) {
     const group = el('section', null, 'ref-section');
     group.dataset.kind = kind;
@@ -108,8 +114,45 @@ function renderRefs() {
   }
 }
 
+function syncScopeControls() {
+  if (!snapshot) return;
+  const { selection, view } = snapshot;
+  $('branch-scope').value = selection.kind === 'branch' ? String(selection.index)
+    : selection.kind === 'head' ? 'head' : '';
+  $('include-origin').checked = Boolean(view.include_origin);
+}
+
+function renderScopeControls() {
+  const option = (value, name) => {
+    const item = el('option', name);
+    item.value = value;
+    return item;
+  };
+  const dropdown = $('branch-scope');
+  dropdown.replaceChildren(option('', 'All branches'), option('head', 'Current HEAD'));
+  for (const [kind, name] of [['branch', 'Local'], ['remote', 'origin']]) {
+    const group = el('optgroup');
+    group.label = name;
+    snapshot.view.refs.forEach((ref, index) => {
+      if (ref.kind === kind) group.append(option(String(index), ref.name));
+    });
+    if (group.childElementCount) dropdown.append(group);
+  }
+  syncScopeControls();
+}
+
+$('branch-scope').addEventListener('change', event => {
+  const value = event.currentTarget.value;
+  const selection = value === '' ? { kind: 'all' } : value === 'head' ? { kind: 'head' }
+    : { kind: 'branch', index: Number(value) };
+  void load(selection, true);
+});
+$('include-origin').addEventListener('change', event => {
+  void load({ kind: 'origin', include: event.currentTarget.checked }, true);
+});
+
 function drawGraph(row, lanes) {
-  const height = row.commit != null ? 34 : row.limits.length ? 22 : 15;
+  const height = row.commit != null ? 26 : row.limits.length ? 18 : lanes > 16 ? 6 : 10;
   const middle = height / 2;
   const graph = svg('svg', { width: Math.max(lanes * 16, 37), height, 'aria-hidden': 'true' });
   row.cells.forEach((mask, lane) => {
@@ -198,7 +241,8 @@ function render(previousId) {
   $('head').textContent = 'HEAD · ' + view.head;
   $('footer-repo').textContent = view.directory;
   $('footer-repo').title = view.directory;
-  $('scope').textContent = selection.kind === 'branch' ? view.refs[selection.index].name : selection.kind === 'head' ? 'Current HEAD' : 'All references';
+  $('scope').textContent = selection.kind === 'branch' ? view.refs[selection.index].name : selection.kind === 'head' ? 'Current HEAD' : 'All branches';
+  $('scope').title = $('scope').textContent;
   $('count').textContent = view.commits.length + (view.truncated ? '+' : '') + ' commits';
   $('no-commits').hidden = view.commits.length !== 0;
   labels = new Map();
@@ -207,6 +251,7 @@ function render(previousId) {
     labels.get(ref.target).push(ref);
   }
   renderRefs();
+  renderScopeControls();
   displayGraph();
   selected = -1;
   updateSearch();
@@ -335,6 +380,102 @@ async function openPatch(id, index, display, button) {
     if (ticket === patchTicket) $('patch').textContent = errorText(error);
   }
 }
+
+for (const [buttonId, panelId, collapsed] of [
+  ['toggle-refs', 'refs-panel', 'hide-refs'],
+  ['toggle-inspector', 'inspector', 'hide-inspector'],
+]) {
+  const button = $(buttonId);
+  const panel = $(panelId);
+  button.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    $('workspace').classList.toggle(collapsed, panel.hidden);
+    button.setAttribute('aria-pressed', String(!panel.hidden));
+  });
+}
+
+const branchForm = $('branch-form');
+const branchDialog = $('branch-dialog');
+
+function refreshBranchForm() {
+  const action = $('branch-action').value;
+  const target = $('branch-target').value;
+  const destructive = action === 'delete' || (action === 'rename' && target === 'origin');
+  const commit = snapshot?.view.commits[selected];
+  $('branch-new-label').hidden = action !== 'rename';
+  $('branch-new-name').required = action === 'rename';
+  $('branch-confirm-label').hidden = !destructive;
+  $('branch-confirm').required = destructive;
+  $('branch-confirm').checked = false;
+  $('branch-confirm-text').textContent = action === 'delete'
+    ? target === 'local' ? 'I confirm deleting this local branch.' : 'I confirm deleting this branch on origin.'
+    : 'I confirm renaming this branch on origin.';
+  $('branch-help').textContent = action === 'create'
+    ? (commit ? 'Start at selected commit ' + commit.id.slice(0, 8) + '.' : 'Select a commit before creating a branch.')
+    : target === 'origin' ? 'Uses the configured origin and your existing Git authentication.'
+      : action === 'delete' ? 'Git will refuse to delete an unmerged or checked-out local branch.'
+        : 'Renaming a branch does not switch your checkout.';
+  $('branch-status').textContent = '';
+  $('branch-apply').textContent = action[0].toUpperCase() + action.slice(1) + ' branch';
+  $('branch-apply').disabled = action === 'create' && !commit;
+  $('branch-suggestions').replaceChildren();
+  if (action !== 'create') {
+    const kind = target === 'origin' ? 'remote' : 'branch';
+    for (const ref of snapshot.view.refs.filter(item => item.kind === kind)) {
+      const name = target === 'origin' ? ref.name.replace(/^origin\//, '') : ref.name;
+      const option = el('option');
+      option.value = name;
+      $('branch-suggestions').append(option);
+    }
+  }
+}
+
+$('manage-branches').addEventListener('click', () => {
+  if (!snapshot || busy || refreshNeeded) return;
+  branchForm.reset();
+  $('branch-repo').textContent = snapshot.view.directory;
+  refreshBranchForm();
+  branchDialog.showModal();
+});
+for (const name of ['branch-action', 'branch-target']) $(name).addEventListener('change', refreshBranchForm);
+for (const name of ['branch-name', 'branch-new-name']) $(name).addEventListener('input', () => { $('branch-confirm').checked = false; });
+$('branch-cancel').addEventListener('click', () => branchDialog.close());
+branchDialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+branchForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (busy || !branchForm.reportValidity()) return;
+  const action = $('branch-action').value;
+  const target = $('branch-target').value;
+  const commit = snapshot.view.commits[selected]?.id;
+  const change = {
+    action, target, name: $('branch-name').value.trim(),
+    newName: action === 'rename' ? $('branch-new-name').value.trim() : null,
+    commit: action === 'create' ? commit : null,
+    confirmed: $('branch-confirm').checked,
+  };
+  $('branch-status').textContent = 'Working…';
+  const controls = [...branchForm.elements];
+  controls.forEach(control => { control.disabled = true; });
+  setBusy(true);
+  try {
+    const result = await invoke('mutate_branch', { revision: snapshot.revision, change });
+    if (result.snapshot) {
+      snapshot = result.snapshot;
+      render(commit);
+    } else {
+      refreshNeeded = true;
+    }
+    branchDialog.close();
+    feedback(result.refresh_error
+      ? 'Branch changed, but the history could not refresh. Select Reload. ' + result.refresh_error
+      : target === 'local' ? 'Local branch updated.' : 'Branch updated on origin.');
+  } catch (error) {
+    $('branch-status').textContent = errorText(error);
+  } finally {
+    controls.forEach(control => { control.disabled = false; });
+    setBusy(false);
+  }
+});
 
 const themeKey = 'git-graph-theme';
 
