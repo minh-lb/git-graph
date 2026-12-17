@@ -290,8 +290,12 @@ try {
     assert.equal(await page.locator('#inspector').isVisible(), true);
     assert.match(await page.locator('#patch').textContent(), /write_header/);
     await page.setViewportSize({ width: 780, height: 520 });
-    assert.equal(await page.locator('body').evaluate(node => node.scrollWidth <= innerWidth), true);
-    assert.equal(await page.getByRole('button', { name: 'Open repository…' }).isVisible(), true);
+    await page.waitForFunction(() => document.body.scrollWidth <= innerWidth);
+    const openBounds = await page.getByRole('button', { name: 'Open repository…' }).boundingBox();
+    assert.ok(openBounds && openBounds.x >= 0 && openBounds.x + openBounds.width <= 780);
+    const scopeBounds = await page.locator('#branch-scope').boundingBox();
+    const historyBounds = await page.locator('.history').boundingBox();
+    assert.ok(scopeBounds && historyBounds && scopeBounds.x + scopeBounds.width <= historyBounds.x + historyBounds.width);
     await page.setViewportSize({ width: 1280, height: 800 });
     const branch = page.getByRole('combobox', { name: 'Graph branch' });
     const origin = page.getByRole('checkbox', { name: 'Include origin' });
