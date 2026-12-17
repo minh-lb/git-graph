@@ -17,14 +17,25 @@ import time
 cli = argparse.ArgumentParser(description=__doc__)
 cli.add_argument("binary", type=lambda path: pathlib.Path(path).resolve())
 cli.add_argument("output", type=pathlib.Path)
+cli.add_argument("--color", action="store_true", help="Record the color theme")
+cli.add_argument("--width", type=int, default=110)
+cli.add_argument("--height", type=int, default=24)
 opts = cli.parse_args()
 
 env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
 env.update(
-    GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", NO_COLOR="1",
+    GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
     GIT_AUTHOR_DATE="2026-01-01T07:00:00+07:00",
     GIT_COMMITTER_DATE="2026-01-01T07:00:00+07:00",
 )
+if not (60 <= opts.width <= 300 and 15 <= opts.height <= 80):
+    cli.error("recording requires 60–300 columns and 15–80 rows")
+
+if opts.color:
+    env.pop("NO_COLOR", None)
+else:
+    env["NO_COLOR"] = "1"
+
 with tempfile.TemporaryDirectory() as temp:
     repo = pathlib.Path(temp) / "demo-history"
     repo.mkdir()
@@ -55,7 +66,7 @@ with tempfile.TemporaryDirectory() as temp:
     merge_id = git("rev-parse", "HEAD").decode().strip()
 
     master, slave = pty.openpty()
-    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 110, 0, 0))
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", opts.height, opts.width, 0, 0))
     start = time.monotonic()
     cells, cursor, events = {}, [0, 0], []
     raw = bytearray()
@@ -92,7 +103,7 @@ with tempfile.TemporaryDirectory() as temp:
     def observe(*needles):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
-            rendered = "\n".join("".join(cells.get((row, col), " ") for col in range(110)) for row in range(24))
+            rendered = "\n".join("".join(cells.get((row, col), " ") for col in range(opts.width)) for row in range(opts.height))
             if all(needle in rendered for needle in needles):
                 return
             read()
@@ -125,7 +136,7 @@ with tempfile.TemporaryDirectory() as temp:
         while select.select([master], [], [], 0)[0]:
             read()
         assert b"\x1b[?1049l" in raw
-        header = dict(version=2, width=110, height=24, title="git-graph 0.1.0 acceptance")
+        header = dict(version=2, width=opts.width, height=opts.height, title="git-graph 0.1.0 acceptance")
         opts.output.write_text("\n".join(json.dumps(row, ensure_ascii=False) for row in [header, *events]) + "\n")
         print("PASS: four commits, ordered merge parents, first-parent Unicode rename, search, scope, terminal restore")
     finally:
