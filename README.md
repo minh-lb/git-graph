@@ -2,14 +2,16 @@
 
 A native Rust command-line Git history explorer for macOS and Ubuntu. Interactive terminal graph, commit details, file diffs, branch navigation, search and filters. Read-only and offline.
 
-**Status:** Foundation in progress. CLI flags, `--help`, and `--version` are available. Repository history and the interactive view are not implemented yet.
+**Status:** Plain history output is available. Interactive navigation, details, search, and diffs are not yet implemented.
 
 ```sh
-git-graph
-git-graph --all
-git-graph --branch main
-git-graph --plain --limit 500
+cargo build --locked --release
+./target/release/git-graph --path /path/to/repository
+./target/release/git-graph --all --ascii --path /path/to/repository
+./target/release/git-graph --branch main --plain --limit 500 --path /path/to/repository
 ```
+
+Use the explicit binary path to run this build. Other projects also distribute an executable named `git-graph`.
 
 ## Documentation
 
