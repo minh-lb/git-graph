@@ -1,6 +1,7 @@
 use std::{ffi::OsString, process::ExitCode};
 
-const HELP: &str = "git-graph: read-only Git history explorer\n\nUsage: git-graph [--help | --version]";
+const HELP: &str =
+    "git-graph: read-only Git history explorer\n\nUsage: git-graph [--help | --version]";
 
 pub fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
     let first = args.next();
