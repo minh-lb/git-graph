@@ -1,6 +1,14 @@
-import { matches, nextMatch, graphParts } from './model.mjs';
+import { matches, nextMatch, graphStrokes } from './model.mjs';
+import { installWorkingChanges } from './working.mjs';
+import { installCompare } from './compare.mjs';
+import { installSync } from './sync.mjs';
+import { createDiffView } from './diff.mjs';
 
 const $ = id => document.getElementById(id);
+const commitDiff = createDiffView({
+  viewport: $('patch'), modeButton: $('diff-mode'),
+  focusButton: $('diff-focus'), region: $('diff-region'),
+});
 const invoke = (command, args) => {
   const bridge = window.__TAURI__?.core;
   if (!bridge) return Promise.reject(new Error('Open Git Graph as a desktop app to access a repository.'));
@@ -21,7 +29,11 @@ const errorText = error => typeof error === 'string' ? error : error?.message ??
 let snapshot, busy = false, selected = -1, detailTicket = 0, patchTicket = 0;
 let rows = [], hits = [], labels = new Map();
 let refreshNeeded = false;
+let retry = null;
+let saveTimer;
+let restoring = false;
 let savedFilter = ['', '', ''];
+const unavailableRecent = new Set();
 
 function feedback(text) {
   $('welcome-status').textContent = snapshot ? '' : text;
@@ -31,21 +43,146 @@ function feedback(text) {
 
 function setBusy(value) {
   busy = value;
-  for (const btn of [$('open'), $('start'), ...$('refs').querySelectorAll('button')]) btn.disabled = value;
+  for (const btn of [$('open'), $('start'), ...$('refs').querySelectorAll('button'), ...$('recent-list').querySelectorAll('button')]) btn.disabled = value;
   $('reload').disabled = value || !snapshot;
   $('toggle-refs').disabled = $('toggle-inspector').disabled = !snapshot;
-  $('branch-scope').disabled = $('include-origin').disabled = value || !snapshot;
+  $('branch-scope').disabled = $('include-origin').disabled = $('scope-find').disabled = $('scope-query').disabled = value || !snapshot;
   $('manage-branches').disabled = value || !snapshot || refreshNeeded;
+  $('working-open').disabled = $('compare-open').disabled = $('sync-open').disabled = $('load-older').disabled = value || !snapshot;
   $('history-scroll').setAttribute('aria-busy', value ? 'true' : 'false');
+}
+
+function loadPreferences(id) {
+  if (!Number.isInteger(id)) return null;
+  try { return JSON.parse(localStorage.getItem('git-graph.workspace.' + id)); }
+  catch { return null; }
+}
+
+function persistWorkspace() {
+  if (restoring || !Number.isInteger(snapshot?.repo_id)) return;
+  const { selection, view } = snapshot;
+  const ref = selection.kind === 'branch' ? view.refs[selection.index] : undefined;
+  const scroll = $('history-scroll');
+  try {
+    localStorage.setItem('git-graph.workspace.' + snapshot.repo_id, JSON.stringify({
+      kind: selection.kind, branch: ref?.name, refKind: ref?.kind, includeOrigin: view.include_origin,
+      commit: view.commits[selected]?.id, top: scroll.scrollTop, left: scroll.scrollLeft,
+      hideRefs: $('refs-panel').hidden, hideInspector: $('inspector').hidden, theme: $('theme').value,
+    }));
+  } catch { /* Browsing does not require storage. */ }
+}
+
+function applyPanels(prefs) {
+  for (const [target, button, cls, hidden] of [
+    ['refs-panel', 'toggle-refs', 'hide-refs', prefs?.hideRefs === true],
+    ['inspector', 'toggle-inspector', 'hide-inspector', prefs?.hideInspector === true],
+  ]) {
+    $(target).hidden = hidden;
+    $('workspace').classList.toggle(cls, hidden);
+    $(button).setAttribute('aria-pressed', String(!hidden));
+  }
+}
+
+async function restoreScope(prefs) {
+  if (!prefs) return '';
+  try {
+    if (prefs.includeOrigin) {
+      snapshot = await invoke('load_history', { revision: snapshot.revision, selection: { kind: 'origin', include: true } });
+    }
+    let selection;
+    if (prefs.kind === 'head') selection = { kind: 'head' };
+    if (prefs.kind === 'branch') {
+      const indexes = snapshot.view.refs
+        .map((ref, index) => ref.name === prefs.branch && ref.kind === prefs.refKind ? index : -1)
+        .filter(index => index !== -1);
+      if (indexes.length !== 1) return 'The saved branch is no longer available. Showing all branches.';
+      selection = { kind: 'branch', index: indexes[0] };
+    }
+    if (selection) snapshot = await invoke('load_history', { revision: snapshot.revision, selection });
+    return '';
+  } catch {
+    return 'Could not restore the previous view. Showing the available history.';
+  }
+}
+
+function setRetry(task) {
+  retry = task;
+  $('retry-load').hidden = !task;
+}
+
+$('retry-load').addEventListener('click', () => { if (!busy) void retry?.(); });
+$('history-scroll').addEventListener('scroll', () => {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(persistWorkspace, 180);
+});
+window.addEventListener('pagehide', persistWorkspace);
+
+async function renderRecentRepositories() {
+  if (!window.__TAURI__?.core || snapshot) return;
+  const recent = await invoke('recent_repositories').catch(() => []);
+  if (snapshot) return;
+  const list = $('recent-list');
+  list.replaceChildren();
+  $('recent-section').hidden = !Array.isArray(recent) || !recent.length;
+  if (!Array.isArray(recent)) return;
+  for (const repo of recent) {
+    const item = el('li', null, 'recent-item');
+    const caption = el('div', null, 'recent-caption');
+    const name = el('strong', repo.name);
+    const path = el('span', repo.path, 'recent-path');
+    path.title = repo.path;
+    caption.append(name, path);
+    const unavailable = repo.missing || unavailableRecent.has(repo.id);
+    if (unavailable) caption.append(el('span', repo.missing ? 'Folder not found' : 'Open failed', 'recent-missing'));
+    const openRepo = el('button', unavailable ? 'Locate…' : 'Open', 'recent-open');
+    openRepo.setAttribute('aria-label', (unavailable ? 'Locate ' : 'Open ') + repo.path);
+    openRepo.addEventListener('click', async () => {
+      const command = unavailable ? 'open_repository' : 'open_recent_repository';
+      const args = unavailable ? { replaceRecent: repo.id } : { id: repo.id };
+      if (!(await switchView(() => invoke(command, args), { newRepo: true }))) {
+        if (!unavailable) unavailableRecent.add(repo.id);
+        await renderRecentRepositories();
+      } else unavailableRecent.delete(repo.id);
+    });
+    const pin = el('button', repo.pinned ? 'Unpin' : 'Pin');
+    pin.setAttribute('aria-label', (repo.pinned ? 'Unpin ' : 'Pin ') + repo.path);
+    pin.addEventListener('click', () => void editRecent(repo.id, !repo.pinned));
+    const forget = el('button', 'Forget');
+    forget.setAttribute('aria-label', 'Forget ' + repo.path);
+    forget.addEventListener('click', () => void editRecent(repo.id, null));
+    item.append(caption, openRepo, pin, forget);
+    list.append(item);
+  }
+}
+
+async function editRecent(id, pinned) {
+  if (busy) return;
+  setBusy(true);
+  try {
+    await invoke('edit_recent_repository', { id, pinned });
+    if (pinned === null) {
+      try { localStorage.removeItem('git-graph.workspace.' + id); } catch { /* Optional view state. */ }
+    }
+    feedback('');
+    await renderRecentRepositories();
+  } catch (error) {
+    feedback(errorText(error));
+  } finally {
+    setBusy(false);
+  }
 }
 
 async function switchView(request, { preserve = false, newRepo = false } = {}) {
   if (busy) return false;
+  persistWorkspace();
+  clearTimeout(saveTimer);
+  setRetry(null);
   setBusy(true);
-  feedback('Loading repository…');
-  const id = preserve ? snapshot?.view.commits[selected]?.id : undefined;
+  feedback(newRepo ? 'Opening repository…' : 'Loading history…');
+  const previousId = preserve ? snapshot?.view.commits[selected]?.id : undefined;
   try {
     const result = await request();
+    let message = '';
     if (result) {
       snapshot = result;
       refreshNeeded = false;
@@ -53,22 +190,38 @@ async function switchView(request, { preserve = false, newRepo = false } = {}) {
         $('query').value = '';
         $('author').value = $('from').value = $('through').value = '';
         savedFilter = ['', '', ''];
+        $('scope-query').value = '';
+        setScopeSearch(false);
+        restoring = true;
+        const prefs = loadPreferences(snapshot.repo_id);
+        message = await restoreScope(prefs);
+        applyPanels(prefs);
+        if (prefs?.theme === 'dark' || prefs?.theme === 'light') applyTheme(prefs.theme);
+        render(prefs?.commit);
+        const scroll = $('history-scroll');
+        scroll.scrollTop = Number.isFinite(prefs?.top) ? prefs.top : 0;
+        scroll.scrollLeft = Number.isFinite(prefs?.left) ? prefs.left : 0;
+      } else {
+        render(previousId);
       }
-      render(id);
     }
-    feedback('');
+    feedback(message);
     return Boolean(result);
   } catch (error) {
     feedback(errorText(error));
+    if (!newRepo) setRetry(() => switchView(request, { preserve }));
     return false;
   } finally {
+    restoring = false;
     syncScopeControls();
     setBusy(false);
+    persistWorkspace();
   }
 }
 
 function load(selection, preserve = false) {
-  return switchView(() => invoke('load_history', { revision: snapshot.revision, selection }), { preserve });
+  const revision = snapshot.revision;
+  return switchView(() => invoke('load_history', { revision, selection }), { preserve });
 }
 
 function scopeButton(name, selection, cls = '') {
@@ -122,6 +275,37 @@ function syncScopeControls() {
   $('include-origin').checked = Boolean(view.include_origin);
 }
 
+function setScopeSearch(open) {
+  $('scope-search').hidden = !open;
+  $('scope-find').setAttribute('aria-expanded', String(open));
+  if (open) $('scope-query').focus();
+  else if ($('scope-query').value) {
+    $('scope-query').value = '';
+    if (snapshot) renderScopeControls();
+  }
+}
+
+$('scope-find').addEventListener('click', () => setScopeSearch($('scope-search').hidden));
+$('scope-query').addEventListener('input', renderScopeControls);
+$('scope-query').addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    setScopeSearch(false);
+    $('scope-find').focus();
+  } else if (event.key === 'ArrowDown' || event.key === 'Enter') {
+    event.preventDefault();
+    const option = [...$('branch-scope').options].find(item => item.dataset.match === 'true');
+    if (option) $('branch-scope').value = option.value;
+    $('branch-scope').focus();
+    if (option && event.key === 'Enter') $('branch-scope').dispatchEvent(new Event('change'));
+  }
+});
+document.addEventListener('keydown', event => {
+  if (snapshot && !busy && event.altKey && event.code === 'KeyB' && !$('branch-dialog').open) {
+    event.preventDefault();
+    setScopeSearch(true);
+  }
+});
+
 function renderScopeControls() {
   const option = (value, name) => {
     const item = el('option', name);
@@ -129,15 +313,26 @@ function renderScopeControls() {
     return item;
   };
   const dropdown = $('branch-scope');
+  const query = $('scope-query').value.trim().toLocaleLowerCase();
+  let count = 0;
   dropdown.replaceChildren(option('', 'All branches'), option('head', 'Current HEAD'));
   for (const [kind, name] of [['branch', 'Local'], ['remote', 'origin']]) {
     const group = el('optgroup');
     group.label = name;
     snapshot.view.refs.forEach((ref, index) => {
-      if (ref.kind === kind) group.append(option(String(index), ref.name));
+      if (ref.kind !== kind) return;
+      const match = !query || ref.name.toLocaleLowerCase().includes(query);
+      const selected = snapshot.selection.kind === 'branch' && snapshot.selection.index === index;
+      if (match) count++;
+      if (match || selected) {
+        const row = option(String(index), ref.name);
+        row.dataset.match = String(match);
+        group.append(row);
+      }
     });
     if (group.childElementCount) dropdown.append(group);
   }
+  $('scope-result').textContent = query ? count + (count === 1 ? ' matching branch' : ' matching branches') : '';
   syncScopeControls();
 }
 
@@ -155,22 +350,11 @@ function drawGraph(row, lanes) {
   const height = row.commit != null ? 26 : row.limits.length ? 18 : lanes > 16 ? 6 : 10;
   const middle = height / 2;
   const graph = svg('svg', { width: Math.max(lanes * 16, 37), height, 'aria-hidden': 'true' });
-  row.cells.forEach((mask, lane) => {
-    if (!mask) return;
-    const { up, down, left, right, dot, end, crossing } = graphParts(mask);
-    const x = lane * 16 + 8;
-    const color = 'lane-' + lane % 6;
-    if (left || right) {
-      const segments = crossing
-        ? 'M' + (x - 8) + ' ' + middle + 'H' + (x - 3) + 'M' + (x + 3) + ' ' + middle + 'H' + (x + 8)
-        : 'M' + (left ? x - 8 : x) + ' ' + middle + 'H' + (right ? x + 8 : x);
-      graph.append(svg('path', { class: 'edge' + (crossing || mask === 12 ? ' cross' : ' ' + color), d: segments }));
-    }
-    if (up || down) {
-      graph.append(svg('path', { class: 'edge ' + color, d: 'M' + x + ' ' + (up ? 0 : middle) + 'V' + (down ? height : middle) }));
-    }
-    if (dot || end) graph.append(svg('circle', { class: 'node ' + color + (end ? ' end' : ''), cx: x, cy: middle, r: dot ? 4.6 : 3.2 }));
-  });
+  const { edges, dots } = graphStrokes(row.cells, height);
+  for (const [style, d] of edges) graph.append(svg('path', { class: 'edge ' + style, d }));
+  for (const { style, x, dot } of dots) {
+    graph.append(svg('circle', { class: 'node ' + style + (dot ? '' : ' end'), cx: x, cy: middle, r: dot ? 4.6 : 3.2 }));
+  }
   return graph;
 }
 
@@ -245,6 +429,7 @@ function render(previousId) {
   $('scope').title = $('scope').textContent;
   $('count').textContent = view.commits.length + (view.truncated ? '+' : '') + ' commits';
   $('no-commits').hidden = view.commits.length !== 0;
+  $('load-older').hidden = !view.can_load_older;
   labels = new Map();
   for (const ref of view.refs) {
     if (!labels.has(ref.target)) labels.set(ref.target, []);
@@ -297,6 +482,9 @@ function seek(reverse) {
 }
 
 function pick(index, focus, scroll = focus) {
+  if (working.pending) return;
+  working.close();
+  $('commit-heading').hidden = false;
   const commit = snapshot.view.commits[index];
   ++detailTicket;
   ++patchTicket;
@@ -308,6 +496,7 @@ function pick(index, focus, scroll = focus) {
   selected = commit ? index : -1;
   $('details').hidden = !commit;
   $('no-selection').hidden = Boolean(commit);
+  commitDiff.clear();
   $('diff-region').hidden = $('message').hidden = $('base').hidden = true;
   $('files').replaceChildren();
   $('file-count').textContent = '';
@@ -329,6 +518,7 @@ function pick(index, focus, scroll = focus) {
     + (commit.committed !== commit.authored ? ' · Committed ' + commit.committed : '');
   $('detail-status').textContent = 'Loading commit…';
   void loadDetail(commit.id, detailTicket);
+  if (!busy) persistWorkspace();
 }
 
 async function loadDetail(id, ticket) {
@@ -361,23 +551,15 @@ async function openPatch(id, index, display, button) {
   const ticket = ++patchTicket;
   for (const file of $('files').querySelectorAll('button')) file.dataset.active = String(file === button);
   $('file-name').textContent = display;
-  $('patch').textContent = 'Loading diff…';
+  commitDiff.message('Loading diff…');
   $('diff-region').hidden = false;
   $('diff-region').scrollIntoView({ block: 'nearest' });
   try {
     const patch = await invoke('file_patch', { revision: snapshot.revision, id, index });
     if (ticket !== patchTicket) return;
-    const fragment = document.createDocumentFragment();
-    if (patch.binary) fragment.append(el('span', 'Binary file; no text diff.'));
-    for (const line of patch.text.split('\n')) {
-      const coloring = line.startsWith('@@') ? 'hunk' : line.startsWith('+') ? 'add' : line.startsWith('-') ? 'remove' : '';
-      fragment.append(el('span', line, coloring));
-    }
-    if (patch.truncated) fragment.append(el('span', 'Diff truncated at the display limit.'));
-    $('patch').replaceChildren(fragment);
-    $('patch').scrollTop = $('patch').scrollLeft = 0;
+    commitDiff.show(patch);
   } catch (error) {
-    if (ticket === patchTicket) $('patch').textContent = errorText(error);
+    if (ticket === patchTicket) commitDiff.message(errorText(error));
   }
 }
 
@@ -391,6 +573,7 @@ for (const [buttonId, panelId, collapsed] of [
     panel.hidden = !panel.hidden;
     $('workspace').classList.toggle(collapsed, panel.hidden);
     button.setAttribute('aria-pressed', String(!panel.hidden));
+    persistWorkspace();
   });
 }
 
@@ -492,9 +675,46 @@ function applyTheme(value) {
 let storedTheme;
 try { storedTheme = localStorage.getItem(themeKey); } catch { /* use Dark */ }
 applyTheme(storedTheme);
-$('theme').addEventListener('change', event => applyTheme(event.currentTarget.value));
+$('theme').addEventListener('change', event => {
+  applyTheme(event.currentTarget.value);
+  persistWorkspace();
+});
+
+const working = installWorkingChanges({
+  invoke,
+  revision: () => snapshot?.revision,
+  reveal() {
+    if ($('inspector').hidden) $('toggle-inspector').click();
+    ++detailTicket;
+    ++patchTicket;
+    $('no-selection').hidden = $('details').hidden = $('commit-heading').hidden = true;
+  },
+  setAppBusy: setBusy,
+  refreshHistory: async id => {
+    const refreshed = await load({ kind: 'reload' }, false);
+    const index = snapshot?.view.commits.findIndex(commit => commit.id === id) ?? -1;
+    if (index >= 0) pick(index, false, true);
+    feedback('Committed ' + id.slice(0, 8) + (refreshed ? '.' : '. History could not refresh.'));
+  },
+});
+
+installCompare({ invoke, snapshot: () => snapshot });
+installSync({ invoke, snapshot: () => snapshot, refreshGraph: () => load({ kind: 'reload' }, true) });
+$('load-older').addEventListener('click', async () => {
+  if (!snapshot || busy) return;
+  const scroll = $('history-scroll');
+  const previousTop = scroll.scrollTop;
+  if (await load({ kind: 'older' }, true)) scroll.scrollTop = previousTop;
+});
 
 const open = () => switchView(() => invoke('open_repository'), { newRepo: true });
+const nativeEvents = window.__TAURI__?.event;
+if (nativeEvents?.listen) {
+  void nativeEvents.listen('repository-dropped', () => {
+    if (busy) { feedback('Finish the current Git action, then drop the folder again.'); return; }
+    void switchView(() => invoke('open_dropped_repository'), { newRepo: true });
+  }).catch(error => console.warn('Folder drop unavailable:', error));
+}
 $('open').addEventListener('click', open);
 $('start').addEventListener('click', open);
 $('reload').addEventListener('click', () => load({ kind: 'reload' }, true));
@@ -524,7 +744,7 @@ $('copy').addEventListener('click', async () => {
   }
 });
 document.addEventListener('keydown', event => {
-  if (!(event.metaKey || event.ctrlKey)) return;
+  if (!(event.metaKey || event.ctrlKey) || document.querySelector('dialog[open]')) return;
   if (event.key.toLowerCase() === 'o') {
     event.preventDefault();
     void open();
@@ -535,3 +755,5 @@ document.addEventListener('keydown', event => {
     $('query').select();
   }
 });
+
+void renderRecentRepositories();

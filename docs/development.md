@@ -48,3 +48,16 @@ npm run test:browser
 
 See the [performance report](performance.md) for measurements and reproduction commands. The Rust suite runs real Git repositories. The browser suite tests the desktop UI against a synthetic IPC fixture; it is not a native installer test. The packaging workflow builds DEB and DMG for both x86-64 and ARM64.
 
+
+
+## Native workflow walkthrough
+
+The optional Linux walkthrough uses the actual desktop executable, a disposable repository with 512 commits, and a bare test origin. It does not access your Git hosting account.
+
+```sh
+cargo build --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
+cargo install tauri-driver --locked
+scripts/demo-linux.sh src-tauri/target/debug/git-graph-desktop /tmp/git-graph-demo.mp4
+```
+
+Install WebKitWebDriver, Xvfb, xauth, xdotool, FFmpeg, and DejaVu Sans on the Linux test machine. Native CI validates the walkthrough; only the explicitly enabled merged-build handoff produces an encrypted artifact.

@@ -5,3 +5,6 @@ pub mod process;
 pub mod repository;
 
 pub mod history;
+pub mod sync;
+
+pub mod working;

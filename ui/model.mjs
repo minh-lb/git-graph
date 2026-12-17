@@ -20,3 +20,26 @@ export function graphParts(flags) {
     crossing: Boolean(flags & 64),
   };
 }
+
+// Different lanes can share an SVG path because each segment starts with its
+// own move command. Crossings keep the same gap; markers are painted on top.
+export function graphStrokes(cells, height) {
+  const edges = new Map(), dots = [];
+  const middle = height / 2;
+  const push = (style, segment) => edges.set(style, (edges.get(style) ?? '') + segment);
+  cells.forEach((mask, lane) => {
+    if (!mask) return;
+    const { up, down, left, right, dot, end, crossing } = graphParts(mask);
+    const x = lane * 16 + 8;
+    const style = 'lane-' + lane % 6;
+    if (left || right) {
+      const segment = crossing
+        ? `M${x - 8} ${middle}H${x - 3}M${x + 3} ${middle}H${x + 8}`
+        : `M${left ? x - 8 : x} ${middle}H${right ? x + 8 : x}`;
+      push(crossing || mask === 12 ? 'cross' : style, segment);
+    }
+    if (up || down) push(style, `M${x} ${up ? 0 : middle}V${down ? height : middle}`);
+    if (dot || end) dots.push({ style, x, dot });
+  });
+  return { edges, dots };
+}

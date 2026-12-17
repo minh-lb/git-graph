@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 
-const assets = { '/': 'text/html', '/style.css': 'text/css', '/mark.svg': 'image/svg+xml', '/app.mjs': 'text/javascript', '/model.mjs': 'text/javascript' };
+const assets = { '/': 'text/html', '/style.css': 'text/css', '/mark.svg': 'image/svg+xml', '/app.mjs': 'text/javascript', '/model.mjs': 'text/javascript', '/diff.mjs': 'text/javascript', '/working.mjs': 'text/javascript', '/compare.mjs': 'text/javascript', '/sync.mjs': 'text/javascript' };
 const base = new URL('../../ui/', import.meta.url);
 const server = createServer(async (request, response) => {
   if (!Object.hasOwn(assets, request.url)) {
@@ -76,22 +76,57 @@ try {
         rows[0].cells[0] = 19;
         rows.unshift({ commit: 0, cells: [18], limits: [] });
       }
-      return { revision: ++revision, selection, view: { repository: 'git-graph-demo', directory: '/demo/git-graph-demo', head: 'main',
+      return { revision: ++revision, repo_id: 1, selection, view: { repository: 'git-graph-demo', directory: '/demo/git-graph-demo', head: 'main',
         refs: refs.filter(ref => includeOrigin || ref.kind !== 'remote'), include_origin: includeOrigin, commits, rows,
         lanes: branch && !originBranch ? 1 : 2, truncated: false } };
     };
+    const recentRepos = [
+      { id: 1, name: 'git-graph-demo', path: '/demo/git-graph-demo', pinned: false, missing: false },
+      { id: 2, name: 'git-graph-demo', path: '/work/git-graph-demo', pinned: false, missing: true },
+    ];
+    let staged = false;
+    let fetched = false;
+    const working = () => ({
+      generation: 90,
+      view: { can_commit: staged, entries: [
+        { id: 0, path: 'src/working.rs', side: 'unstaged', status: 'M' },
+        ...(staged ? [{ id: 1, path: 'src/working.rs', side: 'staged', status: 'M' }] : []),
+      ] },
+    });
+    const workingPatch = {
+      text: '@@ -1 +1,2 @@\n context\n+selected update',
+      version: 'test-preview', partial: true, binary: false, truncated: false,
+    };
+    const syncView = () => ({
+      generation: 12,
+      summary: { branch: 'main', upstream: 'origin/main', ahead: 1, behind: 0, dirty: false },
+      fetched_at: fetched ? 1780000000 : null,
+    });
     window.__TAURI__ = { core: { async invoke(command, payload) {
       if (command === 'set_color_theme') {
         document.documentElement.dataset.nativeTheme = payload.theme;
         return null;
       }
+      if (command === 'recent_repositories') return capture ? [] : recentRepos;
+      if (command === 'edit_recent_repository') {
+        const index = recentRepos.findIndex(repo => repo.id === payload.id);
+        if (payload.pinned === null) recentRepos.splice(index, 1);
+        else recentRepos[index].pinned = payload.pinned;
+        return null;
+      }
+      if (command === 'open_recent_repository') return current({ kind: 'all' });
       if (command === 'open_repository') {
+        if (payload?.replaceRecent === 2) return null;
         if (++picker === 1) return null;
         if (picker === 2) throw new Error('not a Git repository');
         return current({ kind: 'all' });
       }
       if (payload.revision !== revision) throw new Error('stale snapshot');
       if (command === 'load_history') {
+        if (window.failNextHistory) {
+          window.failNextHistory = false;
+          throw new Error('Cannot load branch yet.');
+        }
         if (payload.selection.kind === 'origin') {
           includeOrigin = payload.selection.include;
           if (!includeOrigin && active.kind === 'branch' && active.index === 2) active = { kind: 'all' };
@@ -99,6 +134,41 @@ try {
         }
         return current(payload.selection.kind === 'reload' ? active : payload.selection);
       }
+      if (command === 'working_status') return working();
+      if (command === 'working_diff') return workingPatch;
+      if (command === 'working_stage') {
+        if (payload.request.lines && JSON.stringify(payload.request.lines) !== '[2]') throw new Error('Wrong patch line');
+        if (payload.request.version !== 'test-preview') throw new Error('Missing preview fingerprint');
+        staged = payload.request.action === 'stage';
+        return { next: working(), commit: null, refresh_error: null };
+      }
+      if (command === 'working_commit') {
+        if (!staged || payload.message !== 'Commit staging fixture') throw new Error('No staged change');
+        staged = false;
+        return { next: working(), commit: guard.id, refresh_error: null };
+      }
+      if (command === 'sync_status') return syncView();
+      if (command === 'synchronize') {
+        fetched = true;
+        return { view: syncView(), refresh_error: null };
+      }
+      if (command === 'preview_cleanup') {
+        if (!fetched) throw new Error('Fetch first.');
+        return [{ name: 'topic/done', upstream: 'origin/topic/done', tip: guard.id }];
+      }
+      if (command === 'delete_cleanup') {
+        if (!payload.confirmed || JSON.stringify(payload.selected) !== '["topic/done"]') throw new Error('Explicit selection required.');
+        return [{ name: 'topic/done', deleted: true }];
+      }
+      if (command === 'compare_branches') {
+        return { generation: 4, comparison: {
+          merge_base: initial.id,
+          base_only: [{ id: docs.id, subject: docs.subject }],
+          compare_only: [{ id: refine.id, subject: refine.subject }],
+          files: [{ path: 'src/working.rs', status: 'M' }],
+        } };
+      }
+      if (command === 'comparison_patch') return workingPatch;
       if (command === 'mutate_branch') {
         document.documentElement.dataset.lastChange = JSON.stringify(payload.change);
         return { snapshot: current(active), refresh_error: null };
@@ -166,6 +236,42 @@ try {
   await page.locator('#patch .add').filter({ hasText: 'write_header' }).waitFor();
   assert.deepEqual(errors, []);
   if (!capture) {
+    const diff = page.getByRole('region', { name: 'File diff' });
+    const mode = diff.getByRole('button', { name: 'Side by side' });
+    const focus = diff.getByRole('button', { name: 'Full width', exact: true });
+    const pathBeforeMode = await page.locator('#file-name').textContent();
+    const selectedLines = await page.evaluate(async () => {
+      const { createDiffView } = await import('/diff.mjs');
+      const fixture = document.createElement('div');
+      const mode = document.createElement('button');
+      fixture.append(mode);
+      const viewport = document.createElement('div');
+      fixture.append(viewport);
+      document.body.append(fixture);
+      const view = createDiffView({ viewport, modeButton: mode });
+      view.show({ text: '--- a\n+++ b\n@@ -2 +2 @@\n-old\n+new\n' }, { selectable: true });
+      viewport.querySelector('button.add').click();
+      mode.click();
+      const rows = view.getSelection().map(item => item.rawIndex);
+      if (viewport.querySelector('button.add').getAttribute('aria-pressed') !== 'true') throw new Error('Selection lost when changing mode');
+      mode.click();
+      fixture.remove();
+      return rows;
+    });
+    assert.deepEqual(selectedLines, [4]);
+    await mode.click();
+    assert.equal(await mode.getAttribute('aria-pressed'), 'true');
+    assert.ok(await page.locator('#patch .diff-pair').count() > 0);
+    assert.equal(await page.locator('#file-name').textContent(), pathBeforeMode);
+    await focus.click();
+    const modal = page.getByRole('dialog', { name: 'Full-width file diff' });
+    await modal.waitFor();
+    assert.equal(await modal.locator('#file-name').textContent(), pathBeforeMode);
+    await page.keyboard.press('Escape');
+    await modal.waitFor({ state: 'hidden' });
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'diff-focus');
+    assert.equal(await mode.getAttribute('aria-pressed'), 'true');
+    await mode.click();
     const branchButton = page.getByRole('button', { name: 'Toggle branches', exact: true });
     const detailButton = page.getByRole('button', { name: 'Toggle commit inspector', exact: true });
     const before = await page.locator('#history-scroll').evaluate(node => node.clientWidth);
@@ -184,8 +290,12 @@ try {
     assert.equal(await page.locator('#inspector').isVisible(), true);
     assert.match(await page.locator('#patch').textContent(), /write_header/);
     await page.setViewportSize({ width: 780, height: 520 });
-    assert.equal(await page.locator('body').evaluate(node => node.scrollWidth <= innerWidth), true);
-    assert.equal(await page.getByRole('button', { name: 'Open repository…' }).isVisible(), true);
+    await page.waitForFunction(() => document.body.scrollWidth <= innerWidth);
+    const openBounds = await page.getByRole('button', { name: 'Open repository…' }).boundingBox();
+    assert.ok(openBounds && openBounds.x >= 0 && openBounds.x + openBounds.width <= 780);
+    const scopeBounds = await page.locator('#branch-scope').boundingBox();
+    const historyBounds = await page.locator('.history').boundingBox();
+    assert.ok(scopeBounds && historyBounds && scopeBounds.x + scopeBounds.width <= historyBounds.x + historyBounds.width);
     await page.setViewportSize({ width: 1280, height: 800 });
     const branch = page.getByRole('combobox', { name: 'Graph branch' });
     const origin = page.getByRole('checkbox', { name: 'Include origin' });
@@ -247,13 +357,68 @@ try {
     assert.notEqual(await page.locator('html').evaluate(node => getComputedStyle(node).backgroundColor), darkBackground);
     assert.equal(await page.locator('#history tr.commit').count(), capture ? 20 : 6);
     assert.match(await page.locator('#patch').textContent(), /write_header/);
+    await page.evaluate(() => { window.failNextHistory = true; });
+    await page.keyboard.press('Alt+b');
+    const branchSearch = page.locator('#scope-query');
+    await branchSearch.fill('CSV-EXPORT');
+    await branchSearch.press('Enter');
+    await page.getByText('Cannot load branch yet.').waitFor();
+    assert.match(await page.locator('#subject').textContent(), /Merge feature/);
+    await page.locator('#retry-load').click();
+    await page.waitForFunction(() => document.getElementById('scope').textContent.includes('feature/csv-export'));
+    await page.locator('#history tr.commit').last().click();
+    const selectedSubject = await page.locator('#subject').textContent();
+
     await page.reload();
     assert.equal(await theme.inputValue(), 'light');
+    const recent = page.locator('#recent-list');
+    await recent.getByText('/demo/git-graph-demo', { exact: true }).waitFor();
+    await recent.getByText('/work/git-graph-demo', { exact: true }).waitFor();
+    await recent.getByRole('button', { name: 'Locate /work/git-graph-demo' }).click();
+    await recent.getByRole('button', { name: 'Forget /work/git-graph-demo' }).click();
+    await recent.getByText('/work/git-graph-demo', { exact: true }).waitFor({ state: 'detached' });
+    await recent.getByRole('button', { name: 'Pin /demo/git-graph-demo' }).click();
+    await recent.getByRole('button', { name: 'Unpin /demo/git-graph-demo' }).waitFor();
+    await recent.getByRole('button', { name: 'Open /demo/git-graph-demo' }).click();
+    await page.getByRole('heading', { name: 'git-graph-demo' }).waitFor();
+    await page.waitForFunction(() => document.getElementById('scope').textContent.includes('feature/csv-export'));
+    assert.equal(await page.locator('#subject').textContent(), selectedSubject);
     await page.waitForFunction(() => document.documentElement.dataset.nativeTheme === 'light');
     assert.equal(await page.locator('html').evaluate(node => getComputedStyle(node).colorScheme), 'light');
     await theme.selectOption('dark');
     await page.waitForFunction(() => document.documentElement.dataset.nativeTheme === 'dark');
     assert.equal(await page.locator('html').evaluate(node => getComputedStyle(node).backgroundColor), darkBackground);
+
+    await page.getByRole('button', { name: 'Working Changes', exact: true }).click();
+    const work = page.getByRole('region', { name: 'Working Changes' });
+    await work.getByRole('button', { name: 'M src/working.rs', exact: true }).click();
+    await work.getByRole('button', { name: 'Select hunk 1' }).click();
+    await work.getByRole('button', { name: 'Stage selected lines (1)', exact: true }).click();
+    await work.getByRole('heading', { name: 'Staged · 1', exact: true }).waitFor();
+    await work.getByLabel('Commit message').fill('Commit staging fixture');
+    await work.getByRole('button', { name: 'Commit staged changes' }).click();
+    await page.locator('#notice').filter({ hasText: 'Committed' }).waitFor();
+
+    await page.getByRole('button', { name: 'Compare', exact: true }).click();
+    const compare = page.getByRole('dialog', { name: 'Compare branches' });
+    await compare.getByRole('button', { name: 'Compare branches', exact: true }).click();
+    await compare.getByText('Only in compare branch').waitFor();
+    await compare.getByRole('button', { name: 'M · src/working.rs' }).click();
+    await compare.getByText('+selected update', { exact: true }).waitFor();
+    await compare.getByRole('button', { name: 'Close' }).click();
+
+    await page.getByRole('button', { name: 'Sync', exact: true }).click();
+    const sync = page.getByRole('dialog', { name: 'Sync with origin' });
+    await sync.getByRole('button', { name: 'Fetch origin' }).click();
+    await sync.getByText('Git fetch finished.', { exact: true }).waitFor();
+    await sync.getByRole('button', { name: 'Preview cleanup' }).click();
+    await sync.getByRole('checkbox', { name: 'topic/done (origin/topic/done gone)' }).check();
+    assert.equal(await sync.getByRole('button', { name: 'Delete selected' }).isEnabled(), false);
+    await sync.getByRole('checkbox', { name: 'Confirm deleting the selected local branches' }).check();
+    await sync.getByRole('button', { name: 'Delete selected' }).click();
+    await sync.getByText('Deleted topic/done', { exact: true }).waitFor();
+    await sync.getByRole('button', { name: 'Close' }).click();
+    assert.deepEqual(errors, []);
   }
   if (capture) {
     const output = process.env.GIT_GRAPH_CAPTURE_DIR || 'test-results';

@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 const count = 500;
 const samples = 30;
 const root = process.env.GIT_GRAPH_UI_DIR || fileURLToPath(new URL('../../ui/', import.meta.url));
-const assets = { '/': 'text/html', '/style.css': 'text/css', '/mark.svg': 'image/svg+xml', '/app.mjs': 'text/javascript', '/model.mjs': 'text/javascript' };
+const assets = { '/': 'text/html', '/style.css': 'text/css', '/mark.svg': 'image/svg+xml', '/app.mjs': 'text/javascript', '/model.mjs': 'text/javascript', '/diff.mjs': 'text/javascript', '/working.mjs': 'text/javascript', '/compare.mjs': 'text/javascript', '/sync.mjs': 'text/javascript' };
 const server = createServer(async (req, res) => {
   if (!Object.hasOwn(assets, req.url)) return res.writeHead(404).end();
   res.writeHead(200, { 'Content-Type': assets[req.url] });
@@ -111,6 +111,7 @@ async function runCase(browser, wide) {
         visibleCommits: rows.filter(row => row.getBoundingClientRect().bottom <= box.bottom).length,
         branches: document.querySelectorAll('#refs [data-kind="branch"] button').length,
         horizontalScroll: scroll.scrollWidth > scroll.clientWidth,
+        edgePaths: document.querySelectorAll('#history svg path.edge').length,
       };
     });
     console.log((wide ? 'Wide graph' : 'Linear history') + ' layout: ' + JSON.stringify(layout));

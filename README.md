@@ -13,7 +13,7 @@ A desktop app for exploring Git history and managing branches on **macOS and Ubu
 | Mac with Apple silicon (M-series) | [Download .dmg](https://github.com/minh-lb/git-graph/releases/download/v0.2.0/git-graph-0.2.0-macos-apple-silicon.dmg) |
 | Mac with an Intel processor | [Download .dmg](https://github.com/minh-lb/git-graph/releases/download/v0.2.0/git-graph-0.2.0-macos-intel.dmg) |
 
-For other versions, open [GitHub Releases](https://github.com/minh-lb/git-graph/releases) and choose the installer under **Assets**, not **Source code**. The v0.2.0 packages predate the branch management changes on `main`.
+For other versions, open [GitHub Releases](https://github.com/minh-lb/git-graph/releases) and choose the installer under **Assets**, not **Source code**. The v0.2.0 packages predate branch management and the workflow features described below; these instructions describe `main`.
 
 ### Ubuntu
 
@@ -44,19 +44,19 @@ For download verification, use [SHA256SUMS.txt](https://github.com/minh-lb/git-g
 
 ## Use
 
-1. Click **Open repository…** and choose a local Git folder. Toggle **Branches** or **Details** in the title bar when you want more room for history.
-2. The **Graph branch** dropdown defaults to **All branches**. Select a branch to show its reachable history or select **Current HEAD**. Turn on **Include origin** to add cached `origin/*` refs without fetching. Tags jump to their target if it is already loaded.
-3. Click a commit to see its parents, message and changed files. Click a file to see its diff. Merge diffs compare with the first parent.
-4. Choose **Dark** or **Light** in the title bar. Git Graph remembers the choice on this device.
-5. Search by hash, message, author or ref. Use **Filters** for author/date. Matches are highlighted without hiding graph rows. Click **Reload** after changes to the repository.
+1. **Open Repository…** takes a local Git folder. Reopen or pin it under **Recent Repositories**; the app restores the previous graph view where the references still exist.
+2. Use **Graph branch** and its search to browse a branch. **All branches** is the default, and **Include origin** adds the remote-tracking refs already on disk. Nothing fetches automatically. **Load older commits** extends the view when more history is available.
+3. **Working Changes** lists staged, unstaged, untracked, and conflicted files. Inspect the diff, then stage or unstage a file, hunk or selected lines. Line selection is limited to supported text patches; binary, new/deleted or special files use whole-file actions where safe. Resolve conflicts with Git or your editor.
+4. **Commit staged changes** commits the reviewed index only. It does not stage other edits or push, and normal commit hooks are respected. Refresh Working Changes if another tool modifies the repository.
+5. **Compare** shows commits unique to either branch and file changes from the merge base. Committed, working, and comparison diffs support **Unified**, **Side by side**, and **Full width**.
 
-The app reads up to 500 commits per view. Browsing history, filters, and Reload do not change a repository or contact a remote. Partial/promisor repositories are not supported. The app sends no telemetry.
+### Sync and branch management
 
-### Manage branches
+**Sync** shows the current branch, upstream, and ahead/behind counts. **Fetch origin** refreshes cached refs; **Pull** requires a clean worktree and fast-forward; **Push** is never forced. Configure non-interactive SSH or an HTTPS credential helper outside the app first. The app refuses transfers if a configured hook or repository-local worktree filter would make its operation unsafe; use Git in a terminal for those repositories.
 
-Open **Manage branches** and choose **Local** or **origin**. You can create a branch from the selected commit, rename it, or delete it. Local delete uses Git's safe deletion checks; the app does not force-delete an unmerged or checked-out branch. A deletion or an origin rename requires separate confirmation.
+After fetching, **Preview cleanup** selects candidates merged into the chosen base whose previously tracked origin branch disappeared. Select the branches and explicitly confirm. The app checks the preview again and excludes branches checked out in a worktree. Do not run concurrent Git mutations in another app while using these actions.
 
-Only explicit changes to **origin** contact the configured remote. They use your existing non-interactive Git authentication. Remote rename requires atomic push support, and protected branches may reject changes. If your cached origin list is stale, fetch it with Git outside the app and then click **Reload**.
+**Manage branches** creates, renames, or safely deletes a branch locally or on the configured origin. Origin rename requires atomic push support; protected branches may reject changes. Network actions are explicit, and the app sends no telemetry.
 
 ## Screenshot
 

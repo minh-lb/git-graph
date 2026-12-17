@@ -13,6 +13,8 @@
     <div class="actions">
       <button type="button" id="toggle-refs" aria-label="Toggle branches" aria-controls="refs-panel" aria-pressed="true" disabled>Branches</button>
       <button type="button" id="toggle-inspector" aria-label="Toggle commit inspector" aria-controls="inspector" aria-pressed="true" disabled>Details</button>
+      <button type="button" id="sync-open" disabled>Sync</button>
+      <button type="button" id="compare-open" disabled>Compare</button>
       <button type="button" id="manage-branches" disabled>Manage branches</button>
       <select id="theme" aria-label="Color theme" title="Color theme">
       <option value="dark">Dark</option><option value="light">Light</option>
@@ -21,9 +23,13 @@
   <main id="empty">
     <img src="mark.svg" width="66" height="66" alt="">
     <h1>Explore your Git history</h1>
-    <p>Pick a local repository to see how its branches and commits fit together.</p>
+    <p>Pick a local repository or drop its folder here to see how branches and commits fit together.</p>
     <button type="button" class="primary" id="start">Open a folder…</button>
     <p role="status" id="welcome-status"></p>
+    <section id="recent-section" aria-labelledby="recent-heading" hidden>
+      <h2 id="recent-heading">Recent Repositories</h2>
+      <ul id="recent-list"></ul>
+    </section>
   </main>
   <main id="workspace" hidden>
     <aside id="refs-panel" class="sidebar" aria-label="Repository and references">
@@ -37,10 +43,15 @@
           <select id="branch-scope" aria-label="Graph branch" title="Choose a branch to show">
             <option value="">All branches</option>
           </select>
+          <button id="scope-find" type="button" aria-expanded="false" aria-controls="scope-search" title="Find a branch (Alt+B)">Find branch</button>
           <label title="Include origin refs already stored here; this does not fetch"><input id="include-origin" type="checkbox"> Include origin</label>
           <span class="history-count" id="count"></span>
         </div>
       </header>
+      <div id="scope-search" class="scope-search" hidden>
+        <input id="scope-query" type="search" aria-label="Filter graph branches" placeholder="Type a branch name">
+        <span id="scope-result" role="status"></span>
+      </div>
       <div class="tools">
         <label class="search"> <span aria-hidden="true">⌕</span><input type="search" placeholder="Search loaded commits…" aria-label="Search loaded commits" id="query"></label>
         <span id="matches" class="matches" aria-live="polite"></span>
@@ -55,13 +66,36 @@
         <button id="clear">Clear</button>
       </div>
       <p class="notice" id="notice" role="status" hidden></p>
+      <button type="button" id="working-open" aria-controls="working-panel" aria-pressed="false" disabled>Working Changes</button>
+      <button id="retry-load" type="button" hidden>Retry last load</button>
       <div id="history-scroll" class="history-scroll" tabindex="0" aria-label="Scrollable commit history">
         <table aria-label="Commits"><thead><tr><th>Graph</th><th>Commit message</th><th>Author</th><th>Date</th><th>Hash</th></tr></thead><tbody id="history"></tbody></table>
         <p id="no-commits" hidden>No commits in this view.</p>
+        <button type="button" id="load-older" hidden>Load older commits</button>
       </div>
     </section>
     <aside id="inspector" class="inspector" aria-label="Commit inspector">
-      <header><h2>Commit details</h2></header>
+      <header id="commit-heading"><h2>Commit details</h2></header>
+      <section id="working-panel" aria-label="Working Changes" hidden>
+        <header><h2>Working Changes</h2><button type="button" id="working-refresh">Refresh</button></header>
+        <p id="working-status" role="status"></p>
+        <div id="working-files"></div>
+        <section id="working-preview" hidden>
+          <h3 id="working-file"></h3>
+          <div class="working-actions">
+            <button type="button" id="working-diff-mode">Diff mode</button>
+            <button type="button" id="working-diff-focus">Focus diff</button>
+            <button type="button" id="working-stage-file">Stage file</button>
+            <button type="button" id="working-stage-lines">Stage selected lines</button>
+          </div>
+          <div id="working-diff" class="diff-view" tabindex="0" aria-label="Working diff"></div>
+        </section>
+        <section id="working-commit-box">
+          <label for="working-message">Commit message</label>
+          <textarea id="working-message" rows="3" maxlength="65536"></textarea>
+          <button type="button" class="primary" id="working-commit" disabled>Commit staged changes</button>
+        </section>
+      </section>
       <p id="no-selection">Select a commit to see its changes.</p>
       <div id="details" hidden>
         <div class="summary">
@@ -79,11 +113,55 @@
         </section>
         <section class="diff" id="diff-region" aria-label="File diff" hidden>
           <h3 id="file-name"></h3>
-          <pre id="patch" tabindex="0"></pre>
+          <div class="diff-tools">
+            <button id="diff-mode" type="button" aria-pressed="false">Side by side</button>
+            <button id="diff-focus" type="button">Full width</button>
+          </div>
+          <div class="diff-view" id="patch" tabindex="0" aria-label="Diff lines"></div>
         </section>
       </div>
     </aside>
   </main>
+  <dialog id="sync-dialog" aria-labelledby="sync-title">
+    <div class="compare-heading"><h2 id="sync-title">Sync with origin</h2><button type="button" id="sync-close">Close</button></div>
+    <p id="sync-summary"></p>
+    <div class="working-actions">
+      <button type="button" id="sync-fetch">Fetch origin</button>
+      <button type="button" id="sync-pull">Pull (fast-forward only)</button>
+      <button type="button" id="sync-push">Push to origin</button>
+      <input id="sync-new-branch" aria-label="New origin branch name" placeholder="New origin branch name" maxlength="255" hidden>
+    </div>
+    <section aria-labelledby="cleanup-title">
+      <h3 id="cleanup-title">Clean up local branches</h3>
+      <p>After Fetch origin, preview what has merged into a local base and has lost its tracked origin branch.</p>
+      <label>Merged into <select id="cleanup-base"></select></label>
+      <button type="button" id="cleanup-preview">Preview cleanup</button>
+      <div id="cleanup-list"></div>
+      <label><input type="checkbox" id="cleanup-confirm"> Confirm deleting the selected local branches</label>
+      <button type="button" id="cleanup-delete">Delete selected</button>
+    </section>
+    <p role="status" id="sync-result"></p>
+  </dialog>
+  <dialog id="compare-dialog" aria-labelledby="compare-title">
+    <div class="compare-heading"><h2 id="compare-title">Compare branches</h2><button id="compare-close" type="button">Close</button></div>
+    <form id="compare-form">
+      <label>Base <select id="compare-base"></select></label>
+      <label>Compare <select id="compare-target"></select></label>
+      <button type="submit" id="compare-submit">Compare branches</button>
+    </form>
+    <p id="compare-status" role="status"></p>
+    <div id="compare-results" hidden>
+      <div class="compare-commits">
+        <section><h3>Only in base</h3><ul id="compare-base-only"></ul></section>
+        <section><h3>Only in compare branch</h3><ul id="compare-target-only"></ul></section>
+      </div>
+      <section id="compare-preview" class="compare-files">
+        <section><h3>Files changed since merge base</h3><div id="compare-files"></div></section>
+        <section><div class="working-actions"><button type="button" id="compare-diff-mode">Diff mode</button><button type="button" id="compare-diff-focus">Focus diff</button></div>
+        <div id="compare-diff" class="diff-view" tabindex="0" aria-label="Comparison diff"></div></section>
+      </section>
+    </div>
+  </dialog>
   <dialog id="branch-dialog" aria-labelledby="branch-title">
     <form id="branch-form">
       <h2 id="branch-title">Manage branches</h2>
