@@ -1,6 +1,8 @@
 # Install a private acceptance build
 
-Download the artifact for your OS and CPU architecture from the linked **Package native** run. Extract GitHub's ZIP, then work in the directory containing `SHA256SUMS` and the single `.tar.gz`.
+The **Package native** workflow builds and checks the archive on each runner. On a public repository the workflow does not upload binaries: anyone with repository read access could retrieve Actions artifacts. See [GitHub’s artifact access rules](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts).
+
+For this public repository, use the source build below. On a private equivalent repository, download the artifact for your architecture, extract GitHub’s ZIP, and work in the directory containing `SHA256SUMS` and the single `.tar.gz`.
 
 | Native package job (check the linked run) | Artifact target |
 | --- | --- |
@@ -11,7 +13,7 @@ Download the artifact for your OS and CPU architecture from the linked **Package
 
 Only use a target with a passing package job. Git 2.43+ is required. macOS 13/14 are not native acceptance targets; compiling with a deployment target does not establish compatibility.
 
-Verify before extracting:
+If you already have the matching acceptance archive, verify it before extracting:
 
 ```sh
 # macOS:
@@ -33,4 +35,4 @@ Substitute the archive filename for `git-graph-v0.1.0-<TARGET>.tar.gz` before ru
 
 Do not use `brew install git-graph` or `cargo install git-graph` to install this project; those names resolve to another project. To build from this source, run `cargo build --locked --release` and invoke `./target/release/git-graph`, or use `cargo install --path . --locked --root "$install_dir"` and invoke `"$install_dir/bin/git-graph"`. No global PATH modification is necessary.
 
-These are private, unsigned acceptance artifacts. There is no public release, license grant, signing or notarization claim, and no instruction to bypass platform safeguards.
+Archives are unsigned acceptance builds, not public downloads from this workflow. There is no public release, license grant, signing or notarization claim, and no instruction to bypass platform safeguards.
