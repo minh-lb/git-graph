@@ -7,6 +7,7 @@ use crossterm::{
     cursor::{Hide, Show},
     event::{
         self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
+        MouseButton, MouseEventKind,
     },
     execute,
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
@@ -14,11 +15,21 @@ use crossterm::{
 use ratatui::{
     Terminal,
     backend::CrosstermBackend,
-    layout::{Constraint, Layout},
+    layout::{Constraint, Layout, Rect},
+    style::{Modifier, Style},
+    text::Line,
     widgets::Paragraph,
 };
 
-use crate::{error::Error, git::process::Cancellation};
+use crate::{
+    cli::DisplayOptions,
+    domain::{BoundaryReason, Head, History, Scope},
+    error::Error,
+    git::process::Cancellation,
+    graph::{Row, RowKind, model::Layout as GraphLayout},
+    plain::{Labels, safe_line, write_row},
+    viewport::Viewport,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -78,6 +89,10 @@ enum Action {
     Quit,
     Interrupt,
     Redraw,
+    Vertical(isize),
+    Horizontal(i16),
+    Page(isize),
+    Click(u16),
 }
 
 fn translate(event: Event) -> Option<Action> {
@@ -87,45 +102,189 @@ fn translate(event: Event) -> Option<Action> {
                 Some(Action::Interrupt)
             }
             KeyCode::Char('q') if key.modifiers.is_empty() => Some(Action::Quit),
+            KeyCode::Up | KeyCode::Char('k') => Some(Action::Vertical(-1)),
+            KeyCode::Down | KeyCode::Char('j') => Some(Action::Vertical(1)),
+            KeyCode::Home => Some(Action::Vertical(isize::MIN)),
+            KeyCode::End => Some(Action::Vertical(isize::MAX)),
+            KeyCode::PageUp => Some(Action::Page(-1)),
+            KeyCode::PageDown => Some(Action::Page(1)),
+            KeyCode::Left => Some(Action::Horizontal(-4)),
+            KeyCode::Right => Some(Action::Horizontal(4)),
             _ => None,
         },
         Event::Resize(_, _) => Some(Action::Redraw),
+        Event::Mouse(mouse) => match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => Some(Action::Click(mouse.row)),
+            MouseEventKind::ScrollUp => Some(Action::Vertical(-3)),
+            MouseEventKind::ScrollDown => Some(Action::Vertical(3)),
+            MouseEventKind::ScrollLeft => Some(Action::Horizontal(-4)),
+            MouseEventKind::ScrollRight => Some(Action::Horizontal(4)),
+            _ => None,
+        },
         _ => None,
     }
 }
 
-pub(crate) fn run(preview: &str, cancellation: &Cancellation) -> Result<(), Error> {
+pub(crate) fn run(
+    history: &History,
+    graph: &GraphLayout,
+    rows: &[Row],
+    display: DisplayOptions,
+    repository: &std::path::Path,
+    cancellation: &Cancellation,
+) -> Result<(), Error> {
     let _guard = Guard::setup(apply).map_err(Error::Terminal)?;
     let mut terminal =
         Terminal::new(CrosstermBackend::new(io::stdout())).map_err(Error::Terminal)?;
+    let mut screen = Screen {
+        history,
+        graph,
+        rows,
+        labels: Labels::new(history),
+        header: header(history, repository),
+        display: DisplayOptions {
+            color: false,
+            ..display
+        },
+        view: Viewport::new(&rows.iter().map(|row| row.kind).collect::<Vec<_>>()),
+        body_height: 0,
+        horizontal: 0,
+    };
     let mut redraw = true;
     loop {
         if cancellation.is_cancelled() {
             return Err(Error::Cancelled);
         }
         if redraw {
-            draw(&mut terminal, preview).map_err(Error::Terminal)?;
+            screen.draw(&mut terminal).map_err(Error::Terminal)?;
             redraw = false;
         }
         if event::poll(Duration::from_millis(100)).map_err(Error::Terminal)? {
-            match translate(event::read().map_err(Error::Terminal)?) {
+            let action = translate(event::read().map_err(Error::Terminal)?);
+            match action {
                 Some(Action::Quit) => return Ok(()),
                 Some(Action::Interrupt) => return Err(Error::Cancelled),
                 Some(Action::Redraw) => redraw = true,
-                None => {}
+                Some(action) if screen.body_height > 0 => {
+                    screen.apply(action);
+                    redraw = true;
+                }
+                _ => {}
             }
         }
     }
 }
 
-fn draw(terminal: &mut Terminal<CrosstermBackend<Stdout>>, preview: &str) -> io::Result<()> {
-    terminal.draw(|frame| {
-        let [content, footer] =
-            Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
-        frame.render_widget(Paragraph::new(preview), content);
-        frame.render_widget(Paragraph::new("q: quit  ·  Ctrl-C: interrupt"), footer);
-    })?;
-    Ok(())
+fn header(history: &History, repository: &std::path::Path) -> String {
+    let head = match &history.head {
+        Head::Symbolic { branch, .. } => {
+            safe_line(branch.strip_prefix("refs/heads/").unwrap_or(branch), 60)
+        }
+        Head::Detached(tip) => format!("detached {}", &tip.as_str()[..7]),
+        Head::Unborn { .. } => "unborn HEAD".into(),
+    };
+    let scope = match &history.scope {
+        Scope::Head => "HEAD".into(),
+        Scope::All => "All refs".into(),
+        Scope::Branch(name) => safe_line(name, 60),
+    };
+    let name = repository
+        .file_name()
+        .unwrap_or(repository.as_os_str())
+        .to_string_lossy();
+    let limit = if history.truncated { " · limited" } else { "" };
+    let shallow = if history
+        .boundaries
+        .iter()
+        .any(|b| b.reason == BoundaryReason::Shallow)
+    {
+        " · shallow"
+    } else {
+        ""
+    };
+    format!(
+        "{} · {head} · {scope} · {} commits{limit}{shallow}",
+        safe_line(&name, 50),
+        history.commits.len()
+    )
+}
+
+struct Screen<'a> {
+    history: &'a History,
+    graph: &'a GraphLayout,
+    rows: &'a [Row],
+    labels: Labels<'a>,
+    header: String,
+    display: DisplayOptions,
+    view: Viewport,
+    body_height: u16,
+    horizontal: u16,
+}
+
+impl Screen<'_> {
+    fn apply(&mut self, action: Action) {
+        match action {
+            Action::Vertical(delta) => self.view.offset_selection(delta),
+            Action::Page(direction) => self
+                .view
+                .offset_selection(direction * self.body_height as isize),
+            Action::Horizontal(delta) => {
+                self.horizontal = self.horizontal.saturating_add_signed(delta)
+            }
+            Action::Click(row) if row > 0 => self.view.click(usize::from(row - 1)),
+            _ => {}
+        }
+    }
+
+    fn draw(&mut self, terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> io::Result<()> {
+        let mut render_error = None;
+        terminal.draw(|frame| {
+            let area = frame.area();
+            self.body_height = 0;
+            if area.width < 60 || area.height < 15 {
+                frame.render_widget(Paragraph::new("Terminal too small (minimum 60x15). q: quit"), area);
+                return;
+            }
+            let [header, body, footer] = Layout::vertical([
+                Constraint::Length(1),
+                Constraint::Fill(1),
+                Constraint::Length(1),
+            ]).areas(area);
+            self.body_height = body.height;
+            self.view.resize(usize::from(body.height));
+            frame.render_widget(Paragraph::new(self.header.as_str()), header);
+            frame.render_widget(Paragraph::new("q: quit · ↑↓: select · PgUp/PgDn · ←→: scroll"), footer);
+            if self.rows.is_empty() {
+                frame.render_widget(Paragraph::new("No commits in this scope."), body);
+            }
+            let mut lines = Vec::new();
+            for row in self.rows.iter().skip(self.view.top()).take(usize::from(body.height)) {
+                let selected = matches!(row.kind, RowKind::Commit(index) if self.view.selected() == Some(index));
+                let mut bytes = Vec::new();
+                if let Err(error) = write_row(&mut bytes, self.history, self.graph, row, self.display, &self.labels) {
+                    render_error = Some(error);
+                    break;
+                }
+                lines.push((selected, Line::from(String::from_utf8_lossy(&bytes).into_owned())));
+            }
+            let line_width = body.width - 2;
+            let max_width = lines.iter().map(|(_, line)| line.width()).max().unwrap_or(0);
+            let max_scroll = max_width.saturating_sub(usize::from(line_width));
+            self.horizontal = self.horizontal.min(u16::try_from(max_scroll).unwrap_or(u16::MAX));
+            for (y, (selected, line)) in lines.into_iter().enumerate() {
+                let y = body.y + y as u16;
+                if selected {
+                    frame.render_widget(Paragraph::new(">"), Rect::new(body.x, y, 2, 1));
+                }
+                let mut paragraph = Paragraph::new(line).scroll((0, self.horizontal));
+                if selected {
+                    paragraph = paragraph.style(Style::new().add_modifier(Modifier::REVERSED));
+                }
+                frame.render_widget(paragraph, Rect::new(body.x + 2, y, line_width, 1));
+            }
+        })?;
+        render_error.map_or(Ok(()), Err)
+    }
 }
 
 #[cfg(test)]
