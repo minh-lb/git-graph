@@ -31,10 +31,27 @@ fn version_works_without_git() {
 
 #[test]
 fn unexpected_arguments_return_usage_error() {
-    for args in [&["--unknown"][..], &["--help", "--unknown"][..]] {
+    for args in [
+        &["--unknown"][..],
+        &["--branch", "main", "--all"][..],
+        &["--branch", ""][..],
+        &["--limit", "0"][..],
+        &["--limit", "100001"][..],
+        &["--limit", "abc"][..],
+        &["--path"][..],
+    ] {
         let output = git_graph().args(args).output().unwrap();
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
         assert!(String::from_utf8(output.stderr).unwrap().contains("--help"));
+    }
+}
+
+#[test]
+fn valid_limit_flags_reach_runtime_instead_of_usage_error() {
+    for limit in ["1", "100000"] {
+        let output = git_graph().args(["--limit", limit]).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
     }
 }
