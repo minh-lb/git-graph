@@ -1,4 +1,5 @@
 """Exercise the actual binary in a Unix PTY: python3 tests/pty/terminal.py BINARY."""
+import codecs
 import fcntl
 import os
 import pathlib
@@ -154,10 +155,15 @@ with tempfile.TemporaryDirectory() as temp:
     cells, cursor = {}, [0, 0]
     csi = re.compile(r"\x1b\[([0-?]*)([ -/]*)([@-~])")
 
+    partial_csi = re.compile(r"\x1b(?:\[[0-?]*[ -/]*)?\Z")
+    utf8 = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    trailing = [""]
+
     def apply_screen(data):
         # Ratatui emits incremental cursor moves, so a full status need
         # not occur contiguously in the raw bytes after a one-cell update.
-        text = data.decode("utf-8", errors="replace")
+        text = trailing[0] + utf8.decode(data)
+        trailing[0] = ""
         offset = 0
         while offset < len(text):
             match = csi.match(text, offset)
@@ -170,6 +176,9 @@ with tempfile.TemporaryDirectory() as temp:
                     cells.clear()
                 offset = match.end()
             else:
+                if text[offset] == "\x1b" and partial_csi.fullmatch(text, offset):
+                    trailing[0] = text[offset:]
+                    break
                 ch = text[offset]
                 if ch.isprintable():
                     cells[tuple(cursor)] = ch
@@ -180,7 +189,9 @@ with tempfile.TemporaryDirectory() as temp:
         if not select.select([master], [], [], timeout)[0]:
             return b""
         data = os.read(master, 8192)
-        apply_screen(data)
+        # Exercise split escape sequences and UTF-8 even on a PTY that returns one big chunk.
+        for i in range(0, len(data), 7):
+            apply_screen(data[i:i + 7])
         return data
 
     def observe(*expected):
