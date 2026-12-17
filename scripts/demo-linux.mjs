@@ -146,14 +146,22 @@ try {
   x('windowfocus', '--sync', window);
   x('key', '--clearmodifiers', 'ctrl+o');
   const picker = run('timeout', ['15s', 'xdotool', 'search', '--sync', '--onlyvisible', '--name', '^Open a Git repository$']).trim().split('\n')[0];
+  const pickerIsOpen = () => spawnSync('xdotool', ['search', '--onlyvisible', '--name', '^Open a Git repository$']).status === 0;
   x('windowfocus', '--sync', picker);
-  x('key', '--clearmodifiers', 'ctrl+l');
-  await sleep(250);
-  x('type', '--clearmodifiers', '--', repo);
-  x('key', '--clearmodifiers', 'Return');
   await sleep(700);
-  const stillOpen = spawnSync('xdotool', ['search', '--onlyvisible', '--name', '^Open a Git repository$'], { encoding: 'utf8' });
-  if (stillOpen.status === 0) x('key', '--clearmodifiers', 'Return');
+  // GTK's location entry first navigates to the directory; the mnemonic
+  // activates the chooser's Open button rather than re-submitting the entry.
+  x('key', '--clearmodifiers', 'ctrl+l');
+  await sleep(300);
+  x('type', '--delay', '20', '--clearmodifiers', '--', repo + '/');
+  await sleep(400);
+  x('key', '--clearmodifiers', 'Return');
+  await sleep(900);
+  if (pickerIsOpen()) x('key', '--clearmodifiers', 'alt+o');
+  await sleep(700);
+  if (pickerIsOpen()) x('key', '--clearmodifiers', 'Return');
+  await until('native folder picker accepts the directory', () => !pickerIsOpen(), 8000);
+  x('windowfocus', '--sync', window);
   await contains('#repo', 'git-graph-demo');
   await contains('#count', '500');
   await sleep(800);
@@ -228,7 +236,7 @@ try {
   x('key', '--clearmodifiers', 'Escape');
   await until('full width dialog closes', async () => !await visible('dialog.diff-focus[open]'));
 
-  await chapter('06  ·  Stage và unstage từng dòng, stage cả file, rồi commit');
+  await chapter('06  ·  Stage từng dòng, từng khối hoặc cả file, rồi commit');
   const first = '#working-diff button[aria-label$=": First improvement"]';
   await click(first);
   await click('#working-stage-lines');
@@ -238,6 +246,15 @@ try {
   await click('#working-files section:first-child button[title="notes.md"]');
   await click(first);
   await click('#working-stage-lines');
+  await contains('#working-status', 'Index updated.');
+  assert.equal(git('diff', '--cached', '--', 'notes.md'), '');
+  await click('#working-files button[title="notes.md"]');
+  await click('#working-diff .diff-hunk-select');
+  await click('#working-stage-lines');
+  await contains('#working-status', 'Index updated.');
+  assert.match(git('diff', '--cached', '--', 'notes.md'), /^\+Second improvement$/m);
+  await click('#working-files button[title="notes.md"]');
+  await click('#working-stage-file');
   await contains('#working-status', 'Index updated.');
   assert.equal(git('diff', '--cached', '--', 'notes.md'), '');
   await click('#working-files button[title="notes.md"]');

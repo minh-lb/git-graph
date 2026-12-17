@@ -38,7 +38,7 @@ jobs:
       - run: cargo +stable build --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
       - name: Exercise and record the actual app against disposable repositories
         run: |
-          dbus-run-session -- bash scripts/demo-linux.sh src-tauri/target/debug/git-graph-desktop "$RUNNER_TEMP/git-graph-demo.mp4"
+          bash scripts/demo-linux.sh src-tauri/target/debug/git-graph-desktop "$RUNNER_TEMP/git-graph-demo.mp4"
           ffmpeg -v error -i "$RUNNER_TEMP/git-graph-demo.mp4" -f null -
           ffprobe -v error -show_entries format=duration,size -of json "$RUNNER_TEMP/git-graph-demo.mp4"
       - name: Encrypt the merged-build recording for private delivery

@@ -13,6 +13,7 @@ use super::{
     branches::{Scratch, config_values, endpoint_for, remote_tip, transport, validate},
     process::{BranchCommand, Cancellation, GitRunner, Operation, SyncCommand, diagnostic},
     repository::discover,
+    working::validate_filters,
 };
 use crate::{
     domain::{ObjectFormat, ObjectId, RepoInfo},
@@ -226,23 +227,6 @@ fn refs(
     Ok(map)
 }
 
-fn check_filters(runner: &GitRunner, path: &Path) -> Result<(), Error> {
-    let filters = runner.run(
-        path,
-        Operation::Config,
-        ["--name-only", "--get-regexp", r"^filter\."],
-        b"",
-        CAP,
-        &Cancellation::default(),
-    )?;
-    if filters.status.code() != Some(1) || !filters.stdout.is_empty() {
-        return Err(Error::UnsupportedRepository(
-            "use Git in the terminal for repositories with configured worktree filters",
-        ));
-    }
-    Ok(())
-}
-
 fn refuse_hook(runner: &GitRunner, path: &Path, hook: &str) -> Result<(), Error> {
     let hook = format!("hooks/{hook}");
     let resolved = git(
@@ -283,7 +267,7 @@ fn check_ref_hook(runner: &GitRunner, repo: &RepoInfo) -> Result<(), Error> {
 
 fn is_dirty(runner: &GitRunner, path: &Path) -> Result<bool, Error> {
     // Git status can call a clean/process filter to compare worktree files.
-    check_filters(runner, path)?;
+    validate_filters(runner, path)?;
     Ok(!local(
         runner,
         path,

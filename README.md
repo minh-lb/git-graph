@@ -52,7 +52,7 @@ For download verification, use [SHA256SUMS.txt](https://github.com/minh-lb/git-g
 
 ### Sync and branch management
 
-**Sync** shows the current branch, upstream, and ahead/behind counts. **Fetch origin** refreshes cached refs; **Pull** requires a clean worktree and fast-forward; **Push** is never forced. Configure non-interactive SSH or an HTTPS credential helper outside the app first. The app refuses transfers if a configured hook or worktree filter (including Git LFS filters from global Git configuration) would make its operation unsafe; use Git in a terminal for those repositories.
+**Sync** shows the current branch, upstream, and ahead/behind counts. **Fetch origin** refreshes cached refs; **Pull** requires a clean worktree and fast-forward; **Push** is never forced. Configure non-interactive SSH or an HTTPS credential helper outside the app first. The app refuses transfers if a configured hook or repository-local worktree filter would make its operation unsafe; use Git in a terminal for those repositories.
 
 After fetching, **Preview cleanup** selects candidates merged into the chosen base whose previously tracked origin branch disappeared. Select the branches and explicitly confirm. The app checks the preview again and excludes branches checked out in a worktree. Do not run concurrent Git mutations in another app while using these actions.
 

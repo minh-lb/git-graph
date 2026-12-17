@@ -13,7 +13,7 @@ done
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 export WEBKIT_DISABLE_DMABUF_RENDERER=1
 # Own the display and isolate persisted settings/config from the operator's session.
-exec xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash -eu -o pipefail -c '
+exec xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' dbus-run-session -- bash -eu -o pipefail -c '
   work=$(mktemp -d)
   export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache"
   # Never inherit an external worktree, repository, index or Git config.

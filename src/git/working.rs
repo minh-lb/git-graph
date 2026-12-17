@@ -389,7 +389,7 @@ fn parse_status(input: &[u8]) -> Result<Vec<StatusEntry>, Error> {
 
 // Reading live status/diff can invoke clean filters even with --no-ext-diff.
 // Allow explicitly user-installed drivers, but not executables from local Git config.
-fn validate_filters(runner: &GitRunner, root: &Path) -> Result<(), Error> {
+pub(super) fn validate_filters(runner: &GitRunner, root: &Path) -> Result<(), Error> {
     let result = runner.run(
         root,
         Operation::Config,
@@ -398,7 +398,7 @@ fn validate_filters(runner: &GitRunner, root: &Path) -> Result<(), Error> {
             "--show-scope",
             "--name-only",
             "--get-regexp",
-            r"^filter\..*\.(clean|process)$",
+            r"^filter\..*\.(clean|smudge|process)$",
         ],
         b"",
         128 * 1024,
@@ -416,7 +416,7 @@ fn validate_filters(runner: &GitRunner, root: &Path) -> Result<(), Error> {
     while let Some(scope) = fields.next() {
         if fields.next().is_none() || !matches!(scope, b"system" | b"global") {
             return Err(Error::UnsupportedRepository(
-                "working changes cannot execute repository-local Git filters",
+                "the app cannot execute repository-local worktree filters",
             ));
         }
     }
