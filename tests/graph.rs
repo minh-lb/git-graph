@@ -1,8 +1,10 @@
+use std::collections::BTreeSet;
+
 use chrono::DateTime;
 use git_graph::{
     domain::{Boundary, BoundaryReason, Commit, Head, History, ObjectFormat, ObjectId, Scope},
     error::Error,
-    graph::{layout, model::Endpoint},
+    graph::{Cell, RowKind, layout, model::Endpoint, route},
 };
 
 fn id(index: usize) -> ObjectId {
@@ -157,4 +159,175 @@ fn lane_limit_fails_instead_of_omitting_routes() {
             assert!(matches!(layout(&history), Err(Error::ResourceLimit(_))));
         }
     }
+}
+
+/// Decode each row independently of Layout's routes/edges. Direction of
+/// a horizontal path follows the last commit column, away from that node.
+fn check_routing(history: &History) {
+    let layout = layout(history).unwrap();
+    let rows = route(&layout).unwrap();
+    assert_eq!(rows, route(&layout).unwrap());
+    let mut live = vec![BTreeSet::<usize>::new(); layout.width];
+    let mut expected = vec![BTreeSet::new(); history.commits.len()];
+    for (child, commit) in history.commits.iter().enumerate() {
+        for parent in &commit.parents {
+            if let Some(&index) = history.index.get(parent) {
+                expected[index].insert(child);
+            }
+        }
+    }
+    let mut next_commit = 0;
+    let mut source = 0;
+    let mut seen_boundaries = BTreeSet::new();
+    let mut unknown: BTreeSet<_> = history
+        .boundaries
+        .iter()
+        .filter(|b| b.target.is_none())
+        .map(|b| history.index[&b.child])
+        .collect();
+    for row in rows {
+        let cells = row.cells;
+        for (col, incoming) in live.iter().enumerate() {
+            let cell = cells.get(col).copied().unwrap_or(Cell::Empty);
+            assert_eq!(cell.up(), !incoming.is_empty(), "{:?} at {col}", row.kind);
+            assert_eq!(
+                cell.left(),
+                col > 0 && cells.get(col - 1).is_some_and(|c| c.right())
+            );
+        }
+        match row.kind {
+            RowKind::Commit(index) => {
+                assert_eq!(index, next_commit);
+                next_commit += 1;
+                source = cells
+                    .iter()
+                    .position(|c| matches!(c, Cell::Node { .. }))
+                    .unwrap();
+                assert_eq!(live[source], expected[index]);
+                live[source].clear();
+                if cells[source].down() {
+                    live[source].insert(index);
+                }
+            }
+            RowKind::Connector => {
+                let right = cells[source].right();
+                assert!(right ^ cells[source].left());
+                let mut dest = source;
+                loop {
+                    dest = if right { dest + 1 } else { dest - 1 };
+                    let cell = cells[dest];
+                    if !(if right { cell.right() } else { cell.left() }) {
+                        assert!(cell.down());
+                        assert_ne!(cell, Cell::Crossing);
+                        break;
+                    }
+                    assert!(matches!(cell, Cell::Horizontal | Cell::Crossing));
+                }
+                let routed = live[source].clone();
+                if !cells[source].down() {
+                    live[source].clear();
+                }
+                live[dest].extend(routed);
+            }
+            RowKind::Boundary => {
+                for (col, cell) in cells.iter().enumerate() {
+                    if let Cell::Boundary(index) = cell {
+                        let end = &layout.ends[*index];
+                        if end.target.is_some() {
+                            let children = history
+                                .boundaries
+                                .iter()
+                                .filter(|b| b.target == end.target && b.reason == end.reason)
+                                .map(|b| history.index[&b.child])
+                                .collect();
+                            assert_eq!(live[col], children);
+                        } else {
+                            assert_eq!(live[col].len(), 1);
+                            let child = *live[col].first().unwrap();
+                            assert!(unknown.remove(&child));
+                            assert!(history.boundaries.iter().any(|b| b.target.is_none()
+                                && b.reason == end.reason
+                                && history.index[&b.child] == child));
+                        }
+                        live[col].clear();
+                        assert!(seen_boundaries.insert(*index));
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(next_commit, history.commits.len());
+    assert_eq!(seen_boundaries.len(), layout.ends.len());
+    assert!(unknown.is_empty());
+    assert!(live.iter().all(BTreeSet::is_empty));
+}
+
+#[test]
+fn routing_crosses_but_never_joins_intermediate_lanes() {
+    let fixture = history(&[&[1, 2, 3], &[4, 3], &[4], &[4], &[], &[]], Vec::new());
+    let rows = route(&layout(&fixture).unwrap()).unwrap();
+    assert!(rows.iter().any(|r| r.cells.contains(&Cell::Crossing)));
+    assert_eq!(Cell::Crossing.glyph(true), 'x');
+    assert_eq!(Cell::Crossing.glyph(false), '╳');
+    check_routing(&fixture);
+}
+
+#[test]
+fn routing_preserves_known_and_unknown_boundaries() {
+    let fixture = history(
+        &[&[1, 3], &[3], &[]],
+        vec![
+            Boundary {
+                child: id(0),
+                target: Some(id(3)),
+                reason: BoundaryReason::Limit,
+            },
+            Boundary {
+                child: id(1),
+                target: Some(id(3)),
+                reason: BoundaryReason::Limit,
+            },
+            Boundary {
+                child: id(2),
+                target: None,
+                reason: BoundaryReason::Shallow,
+            },
+        ],
+    );
+    check_routing(&fixture);
+}
+
+#[test]
+fn routing_oracle_checks_120_seeded_dags() {
+    for seed in 1u64..=120 {
+        let mut state = seed;
+        let n = (seed as usize * 37) % 100 + 1;
+        let mut parents = vec![Vec::new(); n];
+        for (child, row) in parents.iter_mut().enumerate() {
+            for _ in 0..4 {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                if child + 1 < n && state >> 61 > 2 {
+                    row.push(child + 1 + ((state >> 32) as usize) % (n - child - 1));
+                }
+            }
+        }
+        let topology: Vec<_> = parents.iter().map(Vec::as_slice).collect();
+        let fixture = history(&topology, Vec::new());
+        if std::panic::catch_unwind(|| check_routing(&fixture)).is_err() {
+            panic!("routing failed at seed {seed}: {parents:?}");
+        }
+    }
+}
+
+#[test]
+fn routing_budget_rejects_sparse_rows_when_high_lane_stays_live() {
+    let mut parents = vec![Vec::new(); 9_000];
+    parents[0] = (1..=256).collect();
+    for (i, row) in parents.iter_mut().enumerate().skip(256).take(9_000 - 257) {
+        row.push(i + 1);
+    }
+    let topology: Vec<_> = parents.iter().map(Vec::as_slice).collect();
+    let graph = layout(&history(&topology, Vec::new())).unwrap();
+    assert_eq!(graph.width, 256);
+    assert!(matches!(route(&graph), Err(Error::ResourceLimit(_))));
 }
