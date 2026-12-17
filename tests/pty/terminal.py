@@ -3,6 +3,7 @@ import fcntl
 import os
 import pathlib
 import pty
+import re
 import select
 import signal
 import struct
@@ -117,13 +118,53 @@ with tempfile.TemporaryDirectory() as temp:
     def resize(rows, columns):
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
 
+    cells, cursor = {}, [0, 0]
+    csi = re.compile(r"\x1b\[([0-?]*)([ -/]*)([@-~])")
+
+    def apply_screen(data):
+        # Ratatui emits incremental cursor moves, so a full status need
+        # not occur contiguously in the raw bytes after a one-cell update.
+        text = data.decode("utf-8", errors="replace")
+        offset = 0
+        while offset < len(text):
+            match = csi.match(text, offset)
+            if match:
+                params, intermediates, op = match.groups()
+                if not intermediates and op in ("H", "f"):
+                    row, column = (params.split(";") + ["1", "1"])[:2]
+                    cursor[:] = [int(row or "1") - 1, int(column or "1") - 1]
+                if op == "J" and params == "2":
+                    cells.clear()
+                offset = match.end()
+            else:
+                ch = text[offset]
+                if ch.isprintable():
+                    cells[tuple(cursor)] = ch
+                    cursor[1] += 1
+                offset += 1
+
+    def read_chunk(timeout):
+        if not select.select([master], [], [], timeout)[0]:
+            return b""
+        data = os.read(master, 8192)
+        apply_screen(data)
+        return data
+
     def observe(*expected):
         captured = bytearray()
         deadline = time.monotonic() + 5
         while not all(needle in captured for needle in expected) and time.monotonic() < deadline:
-            if select.select([master], [], [], 0.1)[0]:
-                captured.extend(os.read(master, 8192))
+            captured.extend(read_chunk(0.1))
         assert all(needle in captured for needle in expected), (expected, captured)
+
+    def observe_screen(expected):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            screen = "\n".join("".join(cells.get((row, col), " ") for col in range(120)) for row in range(40))
+            if expected in screen:
+                return
+            read_chunk(0.1)
+        raise AssertionError((expected, screen))
 
     resize(40, 120)
     process = subprocess.Popen(
@@ -155,6 +196,37 @@ with tempfile.TemporaryDirectory() as temp:
         os.write(master, b"HEAD\r")
         observe(b"Second")
         print("branch picker filters, applies exact refs and returns to HEAD: PASS")
+        os.write(master, b"/")
+        observe_screen("Query:")
+        os.write(master, b"fixture\r")
+        observe_screen("Search 1/2")
+        os.write(master, b"n")
+        observe_screen("Search 2/2")
+        os.write(master, b"/")
+        observe_screen("Query:")
+        os.write(master, b"\x1b[Hqqq\r")
+        observe_screen("Search 0/0")
+        os.write(master, b"/")
+        observe_screen("Query:")
+        os.write(master, b"\x7f" * 12 + b"\r")
+        observe_screen("Enter: detail")
+        os.write(master, b"f")
+        observe_screen("Author name/email")
+        os.write(master, b"\t2026-02-30\t\t\r")
+        observe_screen("calendar")
+        os.write(master, b"\x1b")
+        observe_screen("Enter: detail")
+        os.write(master, b"f")
+        observe_screen("Author name/email")
+        os.write(master, b"missing-person\t\t\t\r")
+        observe_screen("No filter matches in loaded history")
+        os.write(master, b"f")
+        observe_screen("Author name/email")
+        os.write(master, b"\t\t\t\t\r")
+        observe_screen("Enter: detail")
+        print("literal search wraps, no match keeps app open, invalid date/clear filter: PASS")
+        os.write(master, b"\x1b[H")
+        observe(b"\x1b[2;1H>")
         os.write(master, b"\x1b[B")
         observe(b"\x1b[3;1H>")
         resize(15, 60)
