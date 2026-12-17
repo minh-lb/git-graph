@@ -21,6 +21,7 @@ git-graph --plain --limit 500
 | [TUI specification](docs/tui-spec.md) | Layout, views, keybindings and interaction rules |
 | [Test plan](docs/test-plan.md) | Test cases, traceability and evidence |
 | [Implementation plan](docs/implementation-plan.md) | Tasks, dependencies, milestones and definition of done |
+| [Compatibility baseline](docs/compatibility.md) | Rust, Git, runner and dependency evidence |
 | [Release plan](docs/release-plan.md) | Target matrix, packaging and release gates |
 
 Start with requirements and architecture, then the detailed specifications. Implement in the order defined in the implementation plan. Runtime verification, dependency pinning and platform validation begin in Foundation.
@@ -31,7 +32,7 @@ MVP does not mutate Git repositories, fetch remote data or require a network ser
 
 ## Development
 
-Install stable Rust via rustup with `rustfmt` and `clippy`. This initial package uses Rust 2024 (Rust 1.85 or newer); the complete application compatibility baseline is tracked in F-02.
+Install stable Rust via rustup with `rustfmt` and `clippy`. This initial package uses Rust 2024 (Rust 1.85 or newer); see the compatibility baseline above for tested platforms and remaining gates.
 
 ```sh
 cargo fmt --all -- --check
