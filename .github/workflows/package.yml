@@ -5,12 +5,34 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      notarize_macos:
+        description: Verify signed and notarized DMGs without publishing (main only)
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       release_artifacts:
         description: Upload validated installers for the release workflow
         type: boolean
         default: false
+      notarize_macos:
+        description: Use Developer ID and require notarization
+        type: boolean
+        default: false
+    secrets:
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_SIGNING_IDENTITY:
+        required: false
+      APPLE_API_KEY:
+        required: false
+      APPLE_API_ISSUER:
+        required: false
+      APPLE_API_KEY_P8:
+        required: false
 
 permissions:
   contents: read
@@ -21,9 +43,9 @@ concurrency:
 
 jobs:
   native:
-    name: Build ${{ matrix.bundle }} (${{ (!inputs.release_artifacts && matrix.verify_runner) || matrix.runner }})
-    runs-on: ${{ (!inputs.release_artifacts && matrix.verify_runner) || matrix.runner }}
-    timeout-minutes: 25
+    name: Build ${{ matrix.bundle }} (${{ (!inputs.release_artifacts && !inputs.notarize_macos && matrix.verify_runner) || matrix.runner }})
+    runs-on: ${{ (!inputs.release_artifacts && !inputs.notarize_macos && matrix.verify_runner) || matrix.runner }}
+    timeout-minutes: ${{ inputs.notarize_macos && 50 || 25 }}
     strategy:
       fail-fast: false
       matrix:
@@ -50,7 +72,17 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy
       - run: npm ci --ignore-scripts
       - run: cargo +stable test --locked --all-targets
+      - name: Require an authorized ref for signed builds
+        if: runner.os == 'macOS' && inputs.notarize_macos && !((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (inputs.release_artifacts && github.ref_type == 'tag'))
+        run: |
+          echo "A signed build must run on main or in the tag release workflow."
+          exit 1
+      - name: Check desktop Rust code
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml --features custom-protocol -- -D warnings
       - name: Build the desktop installer
+        if: runner.os != 'macOS' || !inputs.notarize_macos
         shell: bash
         env:
           RUSTUP_TOOLCHAIN: stable
@@ -61,11 +93,23 @@ jobs:
           set -euo pipefail
           git --version
           rustc -Vv
-          cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml --features custom-protocol -- -D warnings
           if [[ "$RUNNER_OS" == "macOS" && "$RELEASE_ARTIFACTS" == "true" ]]; then
             export APPLE_SIGNING_IDENTITY=-
           fi
           npm run desktop -- build --ci --bundles "$BUNDLE" -- --locked
+      - name: Sign and notarize the macOS installer
+        if: runner.os == 'macOS' && inputs.notarize_macos && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (inputs.release_artifacts && github.ref_type == 'tag'))
+        shell: bash
+        env:
+          RUSTUP_TOOLCHAIN: stable
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: bash scripts/build-notarized-macos.sh
       - name: Check installed Linux app and launch under Xvfb
         if: runner.os == 'Linux'
         shell: bash
@@ -81,6 +125,7 @@ jobs:
         shell: bash
         env:
           RELEASE_ARTIFACTS: ${{ inputs.release_artifacts }}
+          MACOS_NOTARIZE: ${{ inputs.notarize_macos }}
         run: |
           set -euo pipefail
           package=$(find src-tauri/target/release/bundle/dmg -name '*.dmg' -type f -print -quit)
@@ -92,9 +137,13 @@ jobs:
           test -x "$mount/Git Graph.app/Contents/MacOS/git-graph-desktop"
           plutil -lint "$mount/Git Graph.app/Contents/Info.plist"
           file "$mount/Git Graph.app/Contents/MacOS/git-graph-desktop"
-          if [[ "$RELEASE_ARTIFACTS" == "true" ]]; then
+          if [[ "$RELEASE_ARTIFACTS" == "true" || "$MACOS_NOTARIZE" == "true" ]]; then
             app="$mount/Git Graph.app"
             codesign --verify --deep --strict "$app"
+            if [[ "$MACOS_NOTARIZE" == "true" ]]; then
+              codesign -dv --verbose=4 "$app" 2>&1 | grep -q '^Authority=Developer ID Application:'
+              xcrun stapler validate "$app"
+            fi
             "$app/Contents/MacOS/git-graph-desktop" >"$RUNNER_TEMP/desktop-smoke.log" 2>&1 &
             pid=$!
             sleep 5
