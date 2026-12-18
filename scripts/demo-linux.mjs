@@ -72,7 +72,7 @@ async function request(route, method = 'GET', body, signal = AbortSignal.timeout
     body: body === undefined ? undefined : JSON.stringify(body), signal,
   });
   const result = await response.json();
-  if (!response.ok || result.value?.error) throw Error(result.value?.message ?? response.statusText);
+  if (!response.ok || result.value?.error) throw Error(result.value?.message || result.value?.error || response.statusText);
   return result.value;
 }
 async function until(description, check, limit = 20000) {
@@ -460,7 +460,7 @@ try {
   const companionRow = await evaluate(`return [...document.querySelectorAll('#history > tr')].findIndex(row =>
     row.querySelector('.commit-subject')?.textContent === 'Add companion notes from origin') + 1`);
   assert.ok(companionRow > 0);
-  await click('#history > tr.commit:nth-child(' + companionRow + ')');
+  await click('#history > tr.commit:nth-child(' + companionRow + ') .commit-subject');
   await contains('#history tr.commit.selected + tr #details', 'from-origin.md');
   await click('#files button[title="from-origin.md"]');
   await contains('#diff-dialog[open] #patch', 'Changes pushed by a colleague');
