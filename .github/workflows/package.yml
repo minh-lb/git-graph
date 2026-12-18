@@ -43,8 +43,8 @@ concurrency:
 
 jobs:
   native:
-    name: Build ${{ matrix.bundle }} (${{ (!inputs.release_artifacts && matrix.verify_runner) || matrix.runner }})
-    runs-on: ${{ (!inputs.release_artifacts && matrix.verify_runner) || matrix.runner }}
+    name: Build ${{ matrix.bundle }} (${{ (!inputs.release_artifacts && !inputs.notarize_macos && matrix.verify_runner) || matrix.runner }})
+    runs-on: ${{ (!inputs.release_artifacts && !inputs.notarize_macos && matrix.verify_runner) || matrix.runner }}
     timeout-minutes: ${{ inputs.notarize_macos && 50 || 25 }}
     strategy:
       fail-fast: false
@@ -125,6 +125,7 @@ jobs:
         shell: bash
         env:
           RELEASE_ARTIFACTS: ${{ inputs.release_artifacts }}
+          MACOS_NOTARIZE: ${{ inputs.notarize_macos }}
         run: |
           set -euo pipefail
           package=$(find src-tauri/target/release/bundle/dmg -name '*.dmg' -type f -print -quit)
@@ -136,9 +137,13 @@ jobs:
           test -x "$mount/Git Graph.app/Contents/MacOS/git-graph-desktop"
           plutil -lint "$mount/Git Graph.app/Contents/Info.plist"
           file "$mount/Git Graph.app/Contents/MacOS/git-graph-desktop"
-          if [[ "$RELEASE_ARTIFACTS" == "true" ]]; then
+          if [[ "$RELEASE_ARTIFACTS" == "true" || "$MACOS_NOTARIZE" == "true" ]]; then
             app="$mount/Git Graph.app"
             codesign --verify --deep --strict "$app"
+            if [[ "$MACOS_NOTARIZE" == "true" ]]; then
+              codesign -dv --verbose=4 "$app" 2>&1 | grep -q '^Authority=Developer ID Application:'
+              xcrun stapler validate "$app"
+            fi
             "$app/Contents/MacOS/git-graph-desktop" >"$RUNNER_TEMP/desktop-smoke.log" 2>&1 &
             pid=$!
             sleep 5
