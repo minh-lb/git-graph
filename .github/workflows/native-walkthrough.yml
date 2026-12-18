@@ -37,6 +37,7 @@ jobs:
       - run: cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
       - run: cargo +stable build --locked --manifest-path src-tauri/Cargo.toml --features custom-protocol
       - name: Exercise and record the actual app against disposable repositories
+        timeout-minutes: 5
         run: |
           bash scripts/demo-linux.sh src-tauri/target/debug/git-graph-desktop "$RUNNER_TEMP/git-graph-demo.mp4"
           ffmpeg -v error -i "$RUNNER_TEMP/git-graph-demo.mp4" -f null -

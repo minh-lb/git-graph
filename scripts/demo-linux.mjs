@@ -101,11 +101,19 @@ async function start() {
 async function stop() {
   if (session) await request('/session/' + session, 'DELETE', undefined, AbortSignal.timeout(5000)).catch(() => {});
   session = undefined;
-  if (driver && driver.exitCode === null && driver.signalCode === null && driver.pid) {
+  if (!driver) return;
+  if (driver.exitCode === null && driver.signalCode === null && driver.pid) {
     const exited = once(driver, 'exit');
     driver.kill();
     await Promise.race([exited, sleep(2000)]);
+    if (driver.exitCode === null && driver.signalCode === null) driver.kill('SIGKILL');
   }
+  // WebKit subprocesses can inherit these pipes after the driver exits.
+  // Close our ends so a completed walkthrough cannot keep Node alive.
+  driver.stdout?.destroy();
+  driver.stderr?.destroy();
+  driver.unref();
+  driver = undefined;
 }
 
 const wd = (route, method, body) => request('/session/' + session + route, method, body);
