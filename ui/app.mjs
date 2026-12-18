@@ -82,9 +82,7 @@ const panelWidths = {};
 function setPanelHidden(key, hidden) {
   const config = panelConfigs.find(panel => panel.key === key);
   const handle = $('resize-' + key);
-  if (hidden && handle.pointerId != null && handle.hasPointerCapture(handle.pointerId)) {
-    handle.releasePointerCapture(handle.pointerId);
-  }
+  if (hidden) config.cancelDrag?.();
   $(config.panel).hidden = handle.hidden = hidden;
   workspace.classList.toggle('hide-' + key, hidden);
   $(config.toolbar).setAttribute('aria-pressed', String(!hidden));
@@ -195,6 +193,7 @@ async function editRecent(id, pinned) {
 
 async function switchView(request, { preserve = false, newRepo = false } = {}) {
   if (busy) return false;
+  if (newRepo) for (const panel of panelConfigs) panel.cancelDrag?.();
   persistWorkspace();
   clearTimeout(saveTimer);
   setRetry(null);
@@ -584,7 +583,8 @@ async function openPatch(id, index, display, button) {
   }
 }
 
-for (const { key, panel, toolbar, min, limit, direction } of panelConfigs) {
+for (const config of panelConfigs) {
+  const { key, panel, toolbar, min, limit, direction } = config;
   const button = $(toolbar);
   const pane = $(panel);
   const handle = $('resize-' + key);
@@ -610,12 +610,18 @@ for (const { key, panel, toolbar, min, limit, direction } of panelConfigs) {
   }
 
   let drag;
+  config.cancelDrag = () => {
+    if (!drag) return;
+    const { id } = drag;
+    drag = undefined;
+    handle.classList.remove('dragging');
+    if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
+  };
   handle.addEventListener('pointerdown', event => {
     if (drag || event.button !== 0 || !event.isPrimary) return;
     event.preventDefault();
     handle.focus({ preventScroll: true });
     drag = { id: event.pointerId, x: event.clientX, width: currentWidth() };
-    handle.pointerId = event.pointerId;
     handle.setPointerCapture(event.pointerId);
     handle.classList.add('dragging');
   });
@@ -626,9 +632,7 @@ for (const { key, panel, toolbar, min, limit, direction } of panelConfigs) {
   });
   const finish = event => {
     if (drag?.id !== event.pointerId) return;
-    drag = undefined;
-    delete handle.pointerId;
-    handle.classList.remove('dragging');
+    config.cancelDrag();
     persistWorkspace();
   };
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) handle.addEventListener(type, finish);

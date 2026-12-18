@@ -556,6 +556,20 @@ try {
     await page.getByRole('button', { name: 'Open /demo/git-graph-demo' }).click();
     await page.getByRole('button', { name: 'Working Changes', exact: true }).click();
     await work.getByText('The saved draft could not be read.').waitFor({ timeout: 4000 });
+    // Keyboard-open can switch repositories while a pointer is still held down.
+    await page.evaluate(() => { window.fixtureNextRepository = [99, 99]; });
+    const grip = await leftHandle.boundingBox();
+    assert.ok(grip);
+    const gripX = grip.x + grip.width / 2;
+    const gripY = grip.y + grip.height / 2;
+    await page.mouse.move(gripX, gripY);
+    await page.mouse.down();
+    await page.keyboard.press('Control+o');
+    await page.waitForFunction(() => localStorage.getItem('git-graph.workspace.99') !== null);
+    await page.mouse.move(gripX + 90, gripY, { steps: 6 });
+    await page.mouse.up();
+    assert.equal(await width('#refs-panel'), leftOriginal, 'changing repos cancels an active drag');
+
     assert.deepEqual(errors, []);
   }
   if (capture) {
