@@ -122,10 +122,17 @@ async function click(selector) {
   await sleep(450);
 }
 async function type(selector, value) {
-  await click(selector);
-  x('key', '--clearmodifiers', 'ctrl+a', 'BackSpace');
-  if (value) x('type', '--clearmodifiers', '--', value);
-  await sleep(350);
+  const read = () => evaluate('return document.querySelector(arguments[0])?.value', selector);
+  // Synthetic X11 key events can drop characters on a busy runner. Confirm
+  // the field before an action uses it; retry typing, never the Git action.
+  for (const delay of ['25', '60', '100']) {
+    await click(selector);
+    x('key', '--clearmodifiers', 'ctrl+a', 'BackSpace');
+    if (value) x('type', '--delay', delay, '--clearmodifiers', '--', value);
+    await sleep(350);
+    if (await read() === value) return;
+  }
+  assert.equal(await read(), value, 'native input did not receive the exact text: ' + selector);
 }
 async function choose(selector, name) {
   const index = await evaluate(`const e=document.querySelector(arguments[0]); return [...e.options].findIndex(o => o.text === arguments[1]);`, selector, name);
