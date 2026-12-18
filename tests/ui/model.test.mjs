@@ -56,3 +56,19 @@ test('binary markers and malformed hunk headers cannot become selectable lines',
     .map(row => row.kind), ['meta', 'meta', 'meta']);
   assert.equal(parsePatch('@@ -0,0 +1 @@\n+' + 'a'.repeat(10000))[1].value.length, 10001);
 });
+
+test('two-way graph turns round without changing cell endpoints', () => {
+  const { edges } = graphStrokes([5, 9, 6, 10], 26);
+  assert.equal(edges.get('lane-0'), 'M8 0V9Q8 13 4 13H0');
+  assert.equal(edges.get('lane-1'), 'M24 0V9Q24 13 28 13H32');
+  assert.equal(edges.get('lane-2'), 'M40 26V17Q40 13 36 13H32');
+  assert.equal(edges.get('lane-3'), 'M56 26V17Q56 13 60 13H64');
+  assert.equal(graphStrokes([9], 4).edges.get('lane-0'), 'M8 0V0Q8 2 10 2H16');
+});
+
+test('junctions and marked bends still meet at the exact cell center', () => {
+  const { edges, dots } = graphStrokes([13, 25], 26);
+  assert.equal(edges.get('lane-0'), 'M0 13H16M8 0V13');
+  assert.equal(edges.get('lane-1'), 'M24 13H32M24 0V13');
+  assert.deepEqual(dots, [{ style: 'lane-1', x: 24, dot: true }]);
+});

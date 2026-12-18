@@ -1,10 +1,19 @@
+import { setText, rawText } from './i18n.mjs';
 const $ = id => document.getElementById(id);
 const make = (tag, text) => {
   const element = document.createElement(tag);
   if (text != null) element.textContent = text;
   return element;
 };
-const diagnostic = error => typeof error === 'string' ? error : error?.message ?? 'Git action failed.';
+const diagnostic = error => typeof error === 'string' ? error : error?.message ?? '';
+
+const part = (key, params, tag = 'span') => {
+  const element = make(tag);
+  setText(element, key, params);
+  return element;
+};
+const progress = { fetch: 'Running Git fetch on origin…', pull: 'Running Git pull on origin…', push: 'Running Git push on origin…' };
+const finished = { fetch: 'Git fetch finished.', pull: 'Git pull finished.', push: 'Git push finished.' };
 
 export function installSync({ invoke, snapshot, refreshGraph }) {
   const dialog = $('sync-dialog');
@@ -36,13 +45,18 @@ export function installSync({ invoke, snapshot, refreshGraph }) {
   function show(view) {
     current = view;
     if (!view) {
-      $('sync-summary').textContent = 'Status unavailable.';
+      setText($('sync-summary'), 'Status unavailable.');
     } else {
       const { summary: s, fetched_at: date } = view;
       const counts = s.ahead == null || s.behind == null ? '' : ' · ↑ ' + s.ahead + ' · ↓ ' + s.behind;
-      $('sync-summary').textContent = (s.branch ?? 'Detached HEAD') + ' · ' + (s.upstream ?? 'No upstream')
-        + (s.upstream_gone ? ' (gone)' : '') + counts + (s.dirty ? ' · Uncommitted changes' : '')
-        + ' · Last fetch: ' + (date ? new Date(date * 1000).toLocaleString() : 'not in this session');
+      const summary = $('sync-summary');
+      rawText(summary, '');
+      const dateTime = date ? new Date(date * 1000) : null;
+      summary.append(s.branch ?? part('Detached HEAD'), ' · ', s.upstream ?? part('No upstream'));
+      if (s.upstream_gone) summary.append(' ', part('(gone)'));
+      summary.append(counts);
+      if (s.dirty) summary.append(' · ', part('Uncommitted changes'));
+      summary.append(' · ', part('Last fetch:'), ' ', dateTime ? dateTime.toLocaleString() : part('not in this session'));
     }
     controls();
   }
@@ -52,7 +66,7 @@ export function installSync({ invoke, snapshot, refreshGraph }) {
     running = true;
     controls();
     try { await body(); }
-    catch (error) { status.textContent = diagnostic(error); }
+    catch (error) { setText(status, 'Git action failed: {detail}', { detail: diagnostic(error) }); }
     finally { running = false; controls(); }
   }
 
@@ -60,7 +74,7 @@ export function installSync({ invoke, snapshot, refreshGraph }) {
     const active = snapshot();
     if (!active || running) return;
     const list = $('cleanup-base');
-    list.replaceChildren(make('option', 'Select merge base branch'));
+    list.replaceChildren(part('Select merge base branch', undefined, 'option'));
     list.options[0].value = '';
     for (const ref of active.view.refs.filter(ref => ref.kind === 'branch')) {
       const option = make('option', ref.name);
@@ -71,12 +85,12 @@ export function installSync({ invoke, snapshot, refreshGraph }) {
     if (defaultBase) list.value = defaultBase.value;
     clearPreview();
     $('sync-new-branch').value = '';
-    status.textContent = 'Reading Git status…';
+    setText(status, 'Reading Git status…');
     show(undefined);
     dialog.showModal();
     void operation(async () => {
       show(await invoke('sync_status', { revision: active.revision }));
-      status.textContent = '';
+      rawText(status, '');
     });
   });
   dialog.addEventListener('cancel', event => { if (running) event.preventDefault(); });
@@ -88,12 +102,12 @@ export function installSync({ invoke, snapshot, refreshGraph }) {
       if (action === 'push') {
         const name = $('sync-new-branch').value.trim();
         if (!current?.summary.upstream && !name) {
-          status.textContent = 'Enter the new branch name on origin explicitly before pushing.';
+          setText(status, 'Enter the new branch name on origin explicitly before pushing.');
           return;
         }
         request.new_branch = current?.summary.upstream ? null : name;
       }
-      status.textContent = 'Running Git ' + action + ' on origin…';
+      setText(status, progress[action]);
       let result;
       try {
         result = await invoke('synchronize', { revision: snapshot().revision, generation: current?.generation, request });
@@ -108,9 +122,12 @@ export function installSync({ invoke, snapshot, refreshGraph }) {
         try { show(await invoke('sync_status', { revision: snapshot().revision })); }
         catch { show(undefined); }
       }
-      status.textContent = (result.operation_error ? 'Fetched origin; pull did not change the checkout. ' + result.operation_error : 'Git ' + action + ' finished.')
-        + (result.refresh_error ? ' Status refresh failed: ' + result.refresh_error : '')
-        + (updated ? '' : ' Select Reload to update history.');
+      rawText(status, '');
+      status.append(result.operation_error
+        ? part('Fetched origin; pull did not change the checkout. {detail}', { detail: result.operation_error })
+        : part(finished[action]));
+      if (result.refresh_error) status.append(' ', part('Status refresh failed: {detail}', { detail: result.refresh_error }));
+      if (!updated) status.append(' ', part('Select Reload to update history.'));
     }));
   }
 
@@ -120,7 +137,7 @@ export function installSync({ invoke, snapshot, refreshGraph }) {
     clearPreview();
     const candidates = await invoke('preview_cleanup', { revision: snapshot().revision, base: $('cleanup-base').value });
     if (!candidates.length) {
-      status.textContent = 'No tracked, merged branches are eligible for cleanup.';
+      setText(status, 'No tracked, merged branches are eligible for cleanup.');
       return;
     }
     for (const branch of candidates) {
@@ -129,11 +146,11 @@ export function installSync({ invoke, snapshot, refreshGraph }) {
       check.type = 'checkbox';
       check.value = branch.name;
       check.addEventListener('change', controls);
-      label.append(check, document.createTextNode(' ' + branch.name + ' (' + branch.upstream + ' gone)'));
+      label.append(check, part(' {branch} ({upstream} gone)', { branch: branch.name, upstream: branch.upstream }));
       $('cleanup-list').append(label);
     }
     previewReady = true;
-    status.textContent = 'Select local branches to delete. No branch is preselected.';
+    setText(status, 'Select local branches to delete. No branch is preselected.');
   }));
   $('cleanup-delete').addEventListener('click', () => void operation(async () => {
     const names = checked();
@@ -141,8 +158,12 @@ export function installSync({ invoke, snapshot, refreshGraph }) {
     clearPreview();
     const result = await invoke('delete_cleanup', { revision: snapshot().revision, selected: names, confirmed });
     await refreshGraph();
-    status.textContent = result.map(branch => branch.deleted
-      ? 'Deleted ' + branch.name
-      : 'Kept ' + branch.name + ': ' + (branch.error ?? 'not eligible')).join('\n');
+    rawText(status, '');
+    result.forEach((branch, index) => {
+      if (index) status.append('\n');
+      status.append(part(branch.deleted ? 'Deleted {branch}'
+        : branch.error ? 'Kept {branch}: {detail}' : 'Kept {branch}: not eligible',
+      { branch: branch.name, detail: branch.error }));
+    });
   }));
 }

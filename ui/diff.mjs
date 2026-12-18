@@ -1,3 +1,5 @@
+import { setText, setAttr } from './i18n.mjs';
+
 // Parse a Git unified patch without interpreting metadata as file content.
 export function parsePatch(text) {
   const raw = text.split('\n');
@@ -74,6 +76,15 @@ const node = (tag, className, value) => {
   return result;
 };
 
+function labelControl(button, key) {
+  if (button.classList.contains('control-icon')) {
+    setAttr(button, 'aria-label', key);
+    setAttr(button, 'title', key);
+  } else {
+    setText(button, key);
+  }
+}
+
 export function createDiffView({ viewport, modeButton, focusButton, region, selectionChanged }) {
   const preferred = fallback => {
     try { return localStorage.getItem(preference) === 'split' ? 'split' : 'unified'; }
@@ -84,12 +95,12 @@ export function createDiffView({ viewport, modeButton, focusButton, region, sele
   let frame = null, marker = null;
   const updateButtons = () => {
     if (modeButton) {
-      modeButton.textContent = 'Side by side';
+      labelControl(modeButton, 'Side by side');
       modeButton.setAttribute('aria-pressed', String(mode === 'split'));
       modeButton.disabled = !patch || patch.binary;
     }
     if (focusButton) {
-      focusButton.textContent = frame ? 'Exit full width' : 'Full width';
+      labelControl(focusButton, frame ? 'Exit full width' : 'Full width');
       focusButton.setAttribute('aria-expanded', String(Boolean(frame)));
       focusButton.disabled = !patch;
     }
@@ -105,7 +116,8 @@ export function createDiffView({ viewport, modeButton, focusButton, region, sele
     if (canSelect) {
       line.type = 'button';
       line.setAttribute('aria-pressed', String(selected.has(entry.rawIndex)));
-      line.setAttribute('aria-label', (entry.kind === 'add' ? 'Added line ' : 'Removed line ') + lineNo + ': ' + entry.value.slice(1));
+      setAttr(line, 'aria-label', entry.kind === 'add' ? 'Added line {number}: {source}' : 'Removed line {number}: {source}',
+        { number: lineNo, source: entry.value.slice(1) });
       line.addEventListener('click', () => {
         if (selected.has(entry.rawIndex)) selected.delete(entry.rawIndex);
         else selected.add(entry.rawIndex);
@@ -123,10 +135,11 @@ export function createDiffView({ viewport, modeButton, focusButton, region, sele
     line.append(node('span', 'diff-code', inSplit ? entry.value.slice(1) : entry.value));
     const changes = selectable && entry.kind === 'hunk' ? hunkChanges.get(entry.hunk) : undefined;
     if (changes?.length) {
-      const toggle = node('button', 'diff-hunk-select', 'Select hunk');
+      const toggle = node('button', 'diff-hunk-select');
+      setText(toggle, 'Select hunk');
       toggle.type = 'button';
       toggle.dataset.hunkControl = String(entry.hunk);
-      toggle.setAttribute('aria-label', 'Select hunk ' + (entry.hunk + 1));
+      setAttr(toggle, 'aria-label', 'Select hunk {number}', { number: entry.hunk + 1 });
       toggle.setAttribute('aria-pressed', String(changes.every(index => selected.has(index))));
       toggle.addEventListener('click', () => {
         const remove = changes.every(index => selected.has(index));
@@ -140,6 +153,11 @@ export function createDiffView({ viewport, modeButton, focusButton, region, sele
     if (entry.note) line.append(node('span', 'diff-code diff-note', entry.note));
     return line;
   };
+  const metadata = (message, params) => {
+    const element = node('div', 'diff-metadata');
+    setText(element, message, params);
+    return element;
+  };
   const render = (keepPosition = false) => {
     const bounds = viewport.getBoundingClientRect();
     const anchor = keepPosition && [...viewport.querySelectorAll('[data-raw-index]')]
@@ -147,8 +165,10 @@ export function createDiffView({ viewport, modeButton, focusButton, region, sele
     const previousOffset = anchor && anchor.getBoundingClientRect().top - bounds.top;
     const fragment = document.createDocumentFragment();
     viewport.dataset.mode = mode;
-    if (patch?.binary) fragment.append(node('div', 'diff-metadata', 'Binary file; no text diff.'));
-    else if (patch && mode === 'split') {
+    if (patch?.binary) fragment.append(metadata('Binary file; no text diff.'));
+    else if (patch?.text === 'Conflicted file: resolve it externally before staging here.') {
+      fragment.append(metadata('Conflicted file: resolve it externally before staging here.'));
+    } else if (patch && mode === 'split') {
       for (const row of splitPatch(entries)) {
         if (row.metadata) fragment.append(renderLine(row.metadata, null, false));
         else {
@@ -160,7 +180,7 @@ export function createDiffView({ viewport, modeButton, focusButton, region, sele
     } else {
       for (const line of entries) fragment.append(renderLine(line, line.newLine ?? line.oldLine, false));
     }
-    if (patch?.truncated) fragment.append(node('div', 'diff-metadata', 'Diff truncated at the display limit.'));
+    if (patch?.truncated) fragment.append(metadata('Diff truncated at the display limit.'));
     viewport.replaceChildren(fragment);
     if (anchor) {
       const next = viewport.querySelector(`[data-raw-index="${anchor.dataset.rawIndex}"]`);
@@ -188,7 +208,7 @@ export function createDiffView({ viewport, modeButton, focusButton, region, sele
     marker = document.createComment('file diff');
     region.before(marker);
     frame = node('dialog', 'diff-focus');
-    frame.setAttribute('aria-label', 'Full-width file diff');
+    setAttr(frame, 'aria-label', 'Full-width file diff');
     frame.append(region);
     document.body.append(frame);
     frame.addEventListener('cancel', event => { event.preventDefault(); exitFocus(); });
@@ -231,6 +251,11 @@ export function createDiffView({ viewport, modeButton, focusButton, region, sele
     message(text) {
       reset();
       viewport.replaceChildren(node('div', 'diff-metadata', text));
+      selectionChanged?.(getSelection());
+    },
+    localizedMessage(text, params) {
+      reset();
+      viewport.replaceChildren(metadata(text, params));
       selectionChanged?.(getSelection());
     },
     clear() {

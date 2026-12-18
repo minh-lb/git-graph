@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 const count = 500;
 const samples = 30;
 const root = process.env.GIT_GRAPH_UI_DIR || fileURLToPath(new URL('../../ui/', import.meta.url));
-const assets = { '/': 'text/html', '/style.css': 'text/css', '/mark.svg': 'image/svg+xml', '/app.mjs': 'text/javascript', '/model.mjs': 'text/javascript', '/diff.mjs': 'text/javascript', '/working.mjs': 'text/javascript', '/compare.mjs': 'text/javascript', '/sync.mjs': 'text/javascript' };
+const assets = { '/': 'text/html', '/style.css': 'text/css', '/mark.svg': 'image/svg+xml', '/app.mjs': 'text/javascript', '/model.mjs': 'text/javascript', '/diff.mjs': 'text/javascript', '/working.mjs': 'text/javascript', '/compare.mjs': 'text/javascript', '/sync.mjs': 'text/javascript', '/i18n.mjs': 'text/javascript', '/vi-static.mjs': 'text/javascript', '/vi-app.mjs': 'text/javascript', '/vi-working.mjs': 'text/javascript', '/vi-sync.mjs': 'text/javascript' };
 const server = createServer(async (req, res) => {
   if (!Object.hasOwn(assets, req.url)) return res.writeHead(404).end();
   res.writeHead(200, { 'Content-Type': assets[req.url] });

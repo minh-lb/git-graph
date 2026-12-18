@@ -1,3 +1,4 @@
+import { t, setText, setAttr, rawText } from './i18n.mjs';
 import { matches, nextMatch, graphStrokes } from './model.mjs';
 import { installWorkingChanges } from './working.mjs';
 import { installCompare } from './compare.mjs';
@@ -11,7 +12,7 @@ const commitDiff = createDiffView({
 });
 const invoke = (command, args) => {
   const bridge = window.__TAURI__?.core;
-  if (!bridge) return Promise.reject(new Error('Open Git Graph as a desktop app to access a repository.'));
+  if (!bridge) return Promise.reject(new Error(t('Open Git Graph as a desktop app to access a repository.')));
   return bridge.invoke(command, args);
 };
 const el = (tag, value, cls) => {
@@ -25,7 +26,7 @@ const svg = (tag, attributes) => {
   for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
   return node;
 };
-const errorText = error => typeof error === 'string' ? error : error?.message ?? 'Unexpected error';
+const errorText = error => typeof error === 'string' ? error : error?.message ?? t('Unexpected error');
 let snapshot, busy = false, selected = -1, detailTicket = 0, patchTicket = 0;
 let rows = [], hits = [], labels = new Map();
 let refreshNeeded = false;
@@ -34,10 +35,15 @@ let saveTimer;
 let restoring = false;
 let savedFilter = ['', '', ''];
 const unavailableRecent = new Set();
+const collapsedRefGroups = new Set();
 
-function feedback(text) {
-  $('welcome-status').textContent = snapshot ? '' : text;
-  $('notice').textContent = snapshot ? text : '';
+let feedbackKey;
+function feedback(text, params, raw = false) {
+  feedbackKey = raw ? undefined : text;
+  for (const [id, active] of [['welcome-status', !snapshot], ['notice', Boolean(snapshot)]]) {
+    if (!active || raw || !text) rawText($(id), active ? text : '');
+    else setText($(id), text, params);
+  }
   $('notice').hidden = !snapshot || !text;
 }
 
@@ -68,6 +74,7 @@ function persistWorkspace() {
       kind: selection.kind, branch: ref?.name, refKind: ref?.kind, includeOrigin: view.include_origin,
       commit: view.commits[selected]?.id, top: scroll.scrollTop, left: scroll.scrollLeft,
       hideRefs: $('refs-panel').hidden, hideInspector: $('inspector').hidden, panelWidths, theme: document.documentElement.dataset.theme,
+      collapsedRefGroups: [...collapsedRefGroups],
     }));
   } catch { /* Browsing does not require storage. */ }
 }
@@ -96,6 +103,12 @@ function setPanelWidth(key, width) {
 }
 
 function applyPanels(prefs) {
+  collapsedRefGroups.clear();
+  if (Array.isArray(prefs?.collapsedRefGroups)) {
+    for (const kind of prefs.collapsedRefGroups) {
+      if (['branch', 'remote', 'tag'].includes(kind)) collapsedRefGroups.add(kind);
+    }
+  }
   setPanelHidden('refs', prefs?.hideRefs === true);
   setPanelHidden('inspector', prefs?.hideInspector === true);
   setPanelWidth('refs', prefs?.panelWidths?.refs);
@@ -152,9 +165,14 @@ async function renderRecentRepositories() {
     path.title = repo.path;
     caption.append(name, path);
     const unavailable = repo.missing || unavailableRecent.has(repo.id);
-    if (unavailable) caption.append(el('span', repo.missing ? 'Folder not found' : 'Open failed', 'recent-missing'));
-    const openRepo = el('button', unavailable ? 'Locate…' : 'Open', 'recent-open');
-    openRepo.setAttribute('aria-label', (unavailable ? 'Locate ' : 'Open ') + repo.path);
+    if (unavailable) {
+      const status = el('span', null, 'recent-missing');
+      setText(status, repo.missing ? 'Folder not found' : 'Open failed');
+      caption.append(status);
+    }
+    const openRepo = el('button', null, 'recent-open');
+    setText(openRepo, unavailable ? 'Locate…' : 'Open');
+    setAttr(openRepo, 'aria-label', unavailable ? 'Locate {path}' : 'Open {path}', { path: repo.path });
     openRepo.addEventListener('click', async () => {
       const command = unavailable ? 'open_repository' : 'open_recent_repository';
       const args = unavailable ? { replaceRecent: repo.id } : { id: repo.id };
@@ -163,11 +181,13 @@ async function renderRecentRepositories() {
         await renderRecentRepositories();
       } else unavailableRecent.delete(repo.id);
     });
-    const pin = el('button', repo.pinned ? 'Unpin' : 'Pin');
-    pin.setAttribute('aria-label', (repo.pinned ? 'Unpin ' : 'Pin ') + repo.path);
+    const pin = el('button');
+    setText(pin, repo.pinned ? 'Unpin' : 'Pin');
+    setAttr(pin, 'aria-label', repo.pinned ? 'Unpin {path}' : 'Pin {path}', { path: repo.path });
     pin.addEventListener('click', () => void editRecent(repo.id, !repo.pinned));
-    const forget = el('button', 'Forget');
-    forget.setAttribute('aria-label', 'Forget ' + repo.path);
+    const forget = el('button');
+    setText(forget, 'Forget');
+    setAttr(forget, 'aria-label', 'Forget {path}', { path: repo.path });
     forget.addEventListener('click', () => void editRecent(repo.id, null));
     item.append(caption, openRepo, pin, forget);
     list.append(item);
@@ -185,7 +205,7 @@ async function editRecent(id, pinned) {
     feedback('');
     await renderRecentRepositories();
   } catch (error) {
-    feedback(errorText(error));
+    feedback(errorText(error), undefined, true);
   } finally {
     setBusy(false);
   }
@@ -228,7 +248,7 @@ async function switchView(request, { preserve = false, newRepo = false } = {}) {
     feedback(message);
     return Boolean(result);
   } catch (error) {
-    feedback(errorText(error));
+    feedback(errorText(error), undefined, true);
     if (!newRepo) setRetry(() => switchView(request, { preserve }));
     return false;
   } finally {
@@ -247,8 +267,14 @@ function load(selection, preserve = false) {
 function scopeButton(name, selection, cls = '') {
   const button = el('button', name, cls);
   button.disabled = busy;
-  button.title = name;
-  button.setAttribute("aria-label", name);
+  if (selection.kind === 'branch') {
+    button.title = name;
+    button.setAttribute('aria-label', name);
+  } else {
+    setText(button, name);
+    setAttr(button, 'title', name);
+    setAttr(button, 'aria-label', name);
+  }
   if (JSON.stringify(selection) === JSON.stringify(snapshot.selection)) button.setAttribute('aria-current', 'true');
   button.addEventListener('click', () => { if (!button.hasAttribute('aria-current')) void load(selection, true); });
   return button;
@@ -257,10 +283,21 @@ function scopeButton(name, selection, cls = '') {
 function renderRefs() {
   const nav = $('refs');
   nav.replaceChildren(scopeButton('All branches', { kind: 'all' }, 'scope-button'), scopeButton('Current HEAD', { kind: 'head' }, 'scope-button'));
-  for (const [kind, title] of [['branch', 'Local branches'], ['remote', 'Remote branches'], ['tag', 'Tags']]) {
-    const group = el('section', null, 'ref-section');
+  for (const [kind, title] of [['branch', 'Local branches'], ['remote', 'Origin branches'], ['tag', 'Tags']]) {
+    const group = el('details', null, 'ref-section');
     group.dataset.kind = kind;
-    group.append(el('h2', title));
+    group.open = !collapsedRefGroups.has(kind);
+    const summary = el('summary');
+    const heading = el('h2');
+    setText(heading, title);
+    summary.append(heading);
+    group.append(summary);
+    group.addEventListener('toggle', () => {
+      if (!group.isConnected || group.open === !collapsedRefGroups.has(kind)) return;
+      if (group.open) collapsedRefGroups.delete(kind);
+      else collapsedRefGroups.add(kind);
+      persistWorkspace();
+    });
     snapshot.view.refs.forEach((ref, index) => {
       if (ref.kind !== kind) return;
       if (kind !== 'tag') {
@@ -329,6 +366,7 @@ document.addEventListener('keydown', event => {
 function renderScopeControls() {
   const option = (value, name) => {
     const item = el('option', name);
+    if (value === '' || value === 'head') setText(item, name);
     item.value = value;
     return item;
   };
@@ -338,7 +376,8 @@ function renderScopeControls() {
   dropdown.replaceChildren(option('', 'All branches'), option('head', 'Current HEAD'));
   for (const [kind, name] of [['branch', 'Local'], ['remote', 'origin']]) {
     const group = el('optgroup');
-    group.label = name;
+    if (kind === 'branch') setAttr(group, 'label', name);
+    else group.label = name;
     snapshot.view.refs.forEach((ref, index) => {
       if (ref.kind !== kind) return;
       const match = !query || ref.name.toLocaleLowerCase().includes(query);
@@ -352,7 +391,8 @@ function renderScopeControls() {
     });
     if (group.childElementCount) dropdown.append(group);
   }
-  $('scope-result').textContent = query ? count + (count === 1 ? ' matching branch' : ' matching branches') : '';
+  if (query) setText($('scope-result'), count === 1 ? '{count} matching branch' : '{count} matching branches', { count });
+  else rawText($('scope-result'), '');
   syncScopeControls();
 }
 
@@ -397,8 +437,12 @@ function displayGraph() {
       const index = row.commit;
       const commit = view.commits[index];
       const message = el('td', null, 'commit-text');
-      const subject = el('span', commit.subject || '(no subject)', 'commit-subject');
-      message.title = subject.textContent;
+      const subject = el('span', commit.subject, 'commit-subject');
+      if (commit.subject) message.title = commit.subject;
+      else {
+        setText(subject, '(no subject)');
+        setAttr(message, 'title', '(no subject)');
+      }
       const refs = labels.get(commit.id) ?? [];
       if (refs.length) {
         const badges = el('span', null, 'badges');
@@ -443,11 +487,19 @@ function render(previousId) {
   $('repo').textContent = view.repository;
   $('repo').title = view.directory;
   $('head').textContent = 'HEAD · ' + view.head;
-  $('footer-repo').textContent = view.directory;
+  rawText($('footer-repo'), view.directory);
   $('footer-repo').title = view.directory;
-  $('scope').textContent = selection.kind === 'branch' ? view.refs[selection.index].name : selection.kind === 'head' ? 'Current HEAD' : 'All branches';
-  $('scope').title = $('scope').textContent;
-  $('count').textContent = view.commits.length + (view.truncated ? '+' : '') + ' commits';
+  const scope = $('scope');
+  if (selection.kind === 'branch') {
+    const name = view.refs[selection.index].name;
+    rawText(scope, name);
+    setAttr(scope, 'title', '{name}', { name });
+  } else {
+    const key = selection.kind === 'head' ? 'Current HEAD' : 'All branches';
+    setText(scope, key);
+    setAttr(scope, 'title', key);
+  }
+  setText($('count'), '{count} commits', { count: view.commits.length + (view.truncated ? '+' : '') });
   $('no-commits').hidden = view.commits.length !== 0;
   $('load-older').hidden = !view.can_load_older;
   labels = new Map();
@@ -471,11 +523,11 @@ function updateSearch() {
   const nextFilter = [$('author').value, $('from').value, $('through').value];
   const [, from, through] = nextFilter;
   const invalid = from && through && from > through;
-  $('through').setCustomValidity(invalid ? 'The end date must not precede the start date.' : '');
+  $('through').setCustomValidity(invalid ? t('The end date must not precede the start date.') : '');
   if (invalid) {
     feedback('The end date must not precede the start date.');
   } else {
-    if ($('notice').textContent === 'The end date must not precede the start date.') feedback('');
+    if (feedbackKey === 'The end date must not precede the start date.') feedback('');
     savedFilter = nextFilter;
   }
   hits = [];
@@ -492,8 +544,11 @@ function updateSearch() {
 
 function showMatchCount() {
   const hit = hits.indexOf(selected);
-  $('matches').textContent = !$('query').value.trim() ? '' : !hits.length ? 'No matches'
-    : hit < 0 ? hits.length + ' matches' : (hit + 1) + ' / ' + hits.length;
+  const matches = $('matches');
+  if (!$('query').value.trim()) rawText(matches, '');
+  else if (!hits.length) setText(matches, 'No matches');
+  else if (hit < 0) setText(matches, '{count} matches', { count: hits.length });
+  else rawText(matches, (hit + 1) + ' / ' + hits.length);
 }
 
 function seek(reverse) {
@@ -531,12 +586,17 @@ function pick(index, focus, scroll = focus) {
   if (focus) row.focus({ preventScroll: true });
   $('hash').textContent = commit.id;
   $('hash').title = commit.id;
-  $('copy').textContent = 'Copy';
-  $('subject').textContent = commit.subject || '(no subject)';
+  setAttr($('copy'), 'title', 'Copy commit hash');
+  if (commit.subject) rawText($('subject'), commit.subject);
+  else setText($('subject'), '(no subject)');
   $('metadata').textContent = commit.author + ' · ' + commit.email + ' · ' + commit.authored;
-  $('parents').textContent = (commit.parents.length ? 'Parents: ' + commit.parents.map(id => id.slice(0, 8)).join(', ') : 'Root commit')
-    + (commit.committed !== commit.authored ? ' · Committed ' + commit.committed : '');
-  $('detail-status').textContent = 'Loading commit…';
+  const dateDifferent = commit.committed !== commit.authored;
+  setText($('parents'), commit.parents.length
+    ? (dateDifferent ? 'Parents: {ids} · Committed {date}' : 'Parents: {ids}')
+    : (dateDifferent ? 'Root commit · Committed {date}' : 'Root commit'), {
+    ids: commit.parents.map(id => id.slice(0, 8)).join(', '), date: commit.committed,
+  });
+  setText($('detail-status'), 'Loading commit…');
   void loadDetail(commit.id, detailTicket);
   if (!busy) persistWorkspace();
 }
@@ -548,9 +608,11 @@ async function loadDetail(id, ticket) {
     $('message').textContent = detail.message.trim();
     $('message').hidden = !detail.message.trim() || detail.message.trim() === $('subject').textContent;
     $('file-count').textContent = '· ' + detail.files.length;
-    $('detail-status').textContent = detail.files_error || (!detail.files.length ? 'No changed files.' : '');
+    if (!detail.files_error && !detail.files.length) setText($('detail-status'), 'No changed files.');
+    else rawText($('detail-status'), detail.files_error || '');
     $('base').hidden = !detail.base;
-    $('base').textContent = detail.base ? 'Compared with parent ' + detail.base.slice(0, 8) : '';
+    if (detail.base) setText($('base'), 'Compared with parent {id}', { id: detail.base.slice(0, 8) });
+    else rawText($('base'), '');
     detail.files.forEach((file, index) => {
       const listItem = el('li');
       const button = el('button');
@@ -563,7 +625,7 @@ async function loadDetail(id, ticket) {
       $('files').append(listItem);
     });
   } catch (error) {
-    if (ticket === detailTicket) $('detail-status').textContent = errorText(error);
+    if (ticket === detailTicket) rawText($('detail-status'), errorText(error));
   }
 }
 
@@ -571,7 +633,7 @@ async function openPatch(id, index, display, button) {
   const ticket = ++patchTicket;
   for (const file of $('files').querySelectorAll('button')) file.dataset.active = String(file === button);
   $('file-name').textContent = display;
-  commitDiff.message('Loading diff…');
+  commitDiff.message(t('Loading diff…'));
   $('diff-region').hidden = false;
   $('diff-region').scrollIntoView({ block: 'nearest' });
   try {
@@ -667,16 +729,16 @@ function refreshBranchForm() {
   $('branch-confirm-label').hidden = !destructive;
   $('branch-confirm').required = destructive;
   $('branch-confirm').checked = false;
-  $('branch-confirm-text').textContent = action === 'delete'
+  setText($('branch-confirm-text'), action === 'delete'
     ? target === 'local' ? 'I confirm deleting this local branch.' : 'I confirm deleting this branch on origin.'
-    : 'I confirm renaming this branch on origin.';
-  $('branch-help').textContent = action === 'create'
-    ? (commit ? 'Start at selected commit ' + commit.id.slice(0, 8) + '.' : 'Select a commit before creating a branch.')
+    : 'I confirm renaming this branch on origin.');
+  setText($('branch-help'), action === 'create'
+    ? (commit ? 'Start at selected commit {id}.' : 'Select a commit before creating a branch.')
     : target === 'origin' ? 'Uses the configured origin and your existing Git authentication.'
       : action === 'delete' ? 'Git will refuse to delete an unmerged or checked-out local branch.'
-        : 'Renaming a branch does not switch your checkout.';
-  $('branch-status').textContent = '';
-  $('branch-apply').textContent = action[0].toUpperCase() + action.slice(1) + ' branch';
+        : 'Renaming a branch does not switch your checkout.', { id: commit?.id.slice(0, 8) });
+  rawText($('branch-status'), '');
+  setText($('branch-apply'), action === 'create' ? 'Create branch' : action === 'rename' ? 'Rename branch' : 'Delete branch');
   $('branch-apply').disabled = action === 'create' && !commit;
   $('branch-suggestions').replaceChildren();
   if (action !== 'create') {
@@ -713,7 +775,7 @@ branchForm.addEventListener('submit', async event => {
     commit: action === 'create' ? commit : null,
     confirmed: $('branch-confirm').checked,
   };
-  $('branch-status').textContent = 'Working…';
+  setText($('branch-status'), 'Working…');
   const controls = [...branchForm.elements];
   controls.forEach(control => { control.disabled = true; });
   setBusy(true);
@@ -727,10 +789,10 @@ branchForm.addEventListener('submit', async event => {
     }
     branchDialog.close();
     feedback(result.refresh_error
-      ? 'Branch changed, but the history could not refresh. Select Reload. ' + result.refresh_error
-      : target === 'local' ? 'Local branch updated.' : 'Branch updated on origin.');
+      ? 'Branch changed, but the history could not refresh. Select Reload. {error}'
+      : target === 'local' ? 'Local branch updated.' : 'Branch updated on origin.', { error: result.refresh_error });
   } catch (error) {
-    $('branch-status').textContent = errorText(error);
+    rawText($('branch-status'), errorText(error));
   } finally {
     controls.forEach(control => { control.disabled = false; });
     setBusy(false);
@@ -744,7 +806,7 @@ function applyTheme(value) {
   document.documentElement.dataset.theme = theme;
   const light = theme === 'light';
   $('theme').setAttribute('aria-checked', String(light));
-  $('theme').title = light ? 'Switch to dark mode' : 'Switch to light mode';
+  setAttr($('theme'), 'title', light ? 'Switch to dark mode' : 'Switch to light mode');
   try { localStorage.setItem(themeKey, theme); } catch { /* storage may be disabled */ }
   if (window.__TAURI__?.core) {
     void invoke('set_color_theme', { theme }).catch(error => console.warn('Native theme:', error));
@@ -774,8 +836,10 @@ const working = installWorkingChanges({
     const refreshed = await load({ kind: 'reload' }, false);
     const index = snapshot?.view.commits.findIndex(commit => commit.id === id) ?? -1;
     if (index >= 0) pick(index, false, true);
-    feedback('Committed ' + id.slice(0, 8) + (refreshed ? '.' : '. History could not refresh.')
-      + (clearFailed ? ' The saved draft could not be removed.' : ''));
+    feedback(refreshed
+      ? (clearFailed ? 'Committed {id}. The saved draft could not be removed.' : 'Committed {id}.')
+      : (clearFailed ? 'Committed {id}. History could not refresh. The saved draft could not be removed.'
+        : 'Committed {id}. History could not refresh.'), { id: id.slice(0, 8) });
   },
 });
 
@@ -816,7 +880,7 @@ $('copy').addEventListener('click', async () => {
   const hash = $('hash').textContent;
   try {
     await navigator.clipboard.writeText(hash);
-    if ($('hash').textContent === hash) $('copy').textContent = 'Copied';
+    if ($('hash').textContent === hash) setAttr($('copy'), 'title', 'Copied');
   } catch {
     const range = document.createRange();
     range.selectNodeContents($('hash'));

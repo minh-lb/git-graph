@@ -11,186 +11,193 @@
   <header class="titlebar">
     <div class="branding"><img src="mark.svg" alt="" width="24" height="24"> Git Graph</div>
     <div class="actions">
-      <button type="button" id="toggle-refs" aria-label="Toggle branches" aria-controls="refs-panel" aria-pressed="true" disabled>Branches</button>
-      <button type="button" id="toggle-inspector" aria-label="Toggle commit inspector" aria-controls="inspector" aria-pressed="true" disabled>Details</button>
-      <button type="button" id="sync-open" disabled>Sync</button>
-      <button type="button" id="compare-open" disabled>Compare</button>
-      <button type="button" id="manage-branches" disabled>Manage branches</button>
-      <button type="button" id="theme" role="switch" aria-label="Light mode" aria-checked="false" title="Switch to light mode">
+      <button type="button" id="toggle-refs" aria-controls="refs-panel" aria-pressed="true" disabled title="Toggle branches" data-i18n-title="Toggle branches" class="control-icon" aria-label="Toggle branches" data-i18n-aria-label="Toggle branches"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z M9 5v14"/></svg></button>
+      <button type="button" id="toggle-inspector" aria-controls="inspector" aria-pressed="true" disabled title="Toggle commit inspector" data-i18n-title="Toggle commit inspector" class="control-icon" aria-label="Toggle commit inspector" data-i18n-aria-label="Toggle commit inspector"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z M15 5v14"/></svg></button>
+      <button type="button" id="sync-open" disabled title="Sync" data-i18n-title="Sync" class="control-icon" aria-label="Sync" data-i18n-aria-label="Sync"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 0 1 13-4l3 3m0-5v5h-5 M20 14a8 8 0 0 1-13 4l-3-3m0 5v-5h5"/></svg></button>
+      <button type="button" id="compare-open" disabled title="Compare" data-i18n-title="Compare" class="control-icon" aria-label="Compare" data-i18n-aria-label="Compare"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h15m-3-3 3 3-3 3 M20 17H5m3-3-3 3 3 3"/></svg></button>
+      <button type="button" id="manage-branches" disabled title="Manage branches" data-i18n-title="Manage branches" class="control-icon" aria-label="Manage branches" data-i18n-aria-label="Manage branches"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm0 4v10m0 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm0-3a8 8 0 0 0 8-8m2-1h6m-3-3v6"/></svg></button>
+      <button type="button" id="theme" role="switch" aria-label="Light mode" data-i18n-aria-label="Light mode" aria-checked="false" title="Switch to light mode" data-i18n-title="Switch to light mode">
         <svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14.1A9 9 0 0 1 9.9 3.2a9 9 0 1 0 10.9 10.9Z"/></svg>
         <svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg>
-      </button><button type="button" id="reload" disabled>↻ Reload</button><button type="button" id="open" class="primary">Open repository…</button></div>
+      </button>
+      <div class="language-picker">
+        <button type="button" id="language" aria-label="Language: English" title="Language: English" aria-haspopup="menu" aria-expanded="false" aria-controls="language-menu"><svg class="language-flag flag-en" viewBox="0 0 60 36" aria-hidden="true"><path fill="#012169" d="M0 0h60v36H0z"/><path stroke="#fff" stroke-width="7" d="m0 0 60 36M60 0 0 36"/><path stroke="#c8102e" stroke-width="3" d="m0 0 60 36M60 0 0 36"/><path stroke="#fff" stroke-width="11" d="M30 0v36M0 18h60"/><path stroke="#c8102e" stroke-width="6" d="M30 0v36M0 18h60"/></svg><svg class="language-flag flag-vi" viewBox="0 0 60 36" aria-hidden="true"><path fill="#da251d" d="M0 0h60v36H0z"/><path fill="#ff0" d="m30 7 2.6 8h8.4l-6.8 5 2.6 8-6.8-5-6.8 5 2.6-8-6.8-5h8.4z"/></svg></button>
+        <div id="language-menu" role="menu" aria-labelledby="language" hidden>
+          <button type="button" role="menuitemradio" data-language="en" aria-checked="true" tabindex="-1"><svg class="language-flag flag-en" viewBox="0 0 60 36" aria-hidden="true"><path fill="#012169" d="M0 0h60v36H0z"/><path stroke="#fff" stroke-width="7" d="m0 0 60 36M60 0 0 36"/><path stroke="#c8102e" stroke-width="3" d="m0 0 60 36M60 0 0 36"/><path stroke="#fff" stroke-width="11" d="M30 0v36M0 18h60"/><path stroke="#c8102e" stroke-width="6" d="M30 0v36M0 18h60"/></svg><span lang="en">English</span><span class="language-check" aria-hidden="true">✓</span></button>
+          <button type="button" role="menuitemradio" data-language="vi" aria-checked="false" tabindex="-1"><svg class="language-flag flag-vi" viewBox="0 0 60 36" aria-hidden="true"><path fill="#da251d" d="M0 0h60v36H0z"/><path fill="#ff0" d="m30 7 2.6 8h8.4l-6.8 5 2.6 8-6.8-5-6.8 5 2.6-8-6.8-5h8.4z"/></svg><span lang="vi">Tiếng Việt</span><span class="language-check" aria-hidden="true">✓</span></button>
+        </div>
+      </div><button type="button" id="reload" disabled title="↻ Reload" data-i18n-title="↻ Reload" class="control-icon" aria-label="↻ Reload" data-i18n-aria-label="↻ Reload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5m5 0a8 8 0 1 0-2 5"/></svg></button><button type="button" id="open" class="primary control-icon" title="Open repository…" data-i18n-title="Open repository…" aria-label="Open repository…" data-i18n-aria-label="Open repository…"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6h6l2 2h10v10z M3 18l3-6h15l-3 6"/></svg></button></div>
   </header>
   <main id="empty">
     <img src="mark.svg" width="66" height="66" alt="">
-    <h1>Explore your Git history</h1>
-    <p>Pick a local repository or drop its folder here to see how branches and commits fit together.</p>
-    <button type="button" class="primary" id="start">Open a folder…</button>
+    <h1 data-i18n="Explore your Git history">Explore your Git history</h1>
+    <p data-i18n="Pick a local repository or drop its folder here to see how branches and commits fit together.">Pick a local repository or drop its folder here to see how branches and commits fit together.</p>
+    <button type="button" class="primary" id="start" data-i18n="Open a folder…">Open a folder…</button>
     <p role="status" id="welcome-status"></p>
     <section id="recent-section" aria-labelledby="recent-heading" hidden>
-      <h2 id="recent-heading">Recent Repositories</h2>
+      <h2 id="recent-heading" data-i18n="Recent Repositories">Recent Repositories</h2>
       <ul id="recent-list"></ul>
     </section>
   </main>
   <main id="workspace" hidden>
-    <aside id="refs-panel" class="sidebar" aria-label="Repository and references">
-      <header class="panel-heading"><div><h1 id="repo"></h1><p id="head"></p></div><button type="button" class="close-panel" data-close-panel="refs" aria-label="Close branches" title="Close branches">×</button></header>
-      <nav id="refs" aria-label="Branches and tags"></nav>
+    <aside id="refs-panel" class="sidebar" aria-label="Repository and references" data-i18n-aria-label="Repository and references">
+      <header class="panel-heading"><div><h1 id="repo"></h1><p id="head"></p></div><button type="button" class="close-panel" data-close-panel="refs" aria-label="Close branches" data-i18n-aria-label="Close branches" title="Close branches" data-i18n-title="Close branches">×</button></header>
+      <nav id="refs" aria-label="Branches and tags" data-i18n-aria-label="Branches and tags"></nav>
     </aside>
-    <div id="resize-refs" class="panel-resizer" role="separator" tabindex="0" aria-label="Resize branches" aria-orientation="vertical" aria-controls="refs-panel" title="Drag or use arrow keys to resize; double-click to reset"></div>
-    <section class="history" aria-label="Commit history">
+    <div id="resize-refs" class="panel-resizer" role="separator" tabindex="0" aria-label="Resize branches" data-i18n-aria-label="Resize branches" aria-orientation="vertical" aria-controls="refs-panel" title="Drag or use arrow keys to resize; double-click to reset" data-i18n-title="Drag or use arrow keys to resize; double-click to reset"></div>
+    <section class="history" aria-label="Commit history" data-i18n-aria-label="Commit history">
       <header class="history-head">
-        <h2 id="scope">All branches</h2>
+        <h2 id="scope" data-i18n="All branches">All branches</h2>
         <div class="scope-controls">
-          <select id="branch-scope" aria-label="Graph branch" title="Choose a branch to show">
-            <option value="">All branches</option>
+          <select id="branch-scope" aria-label="Graph branch" data-i18n-aria-label="Graph branch" title="Choose a branch to show" data-i18n-title="Choose a branch to show">
+            <option value="" data-i18n="All branches">All branches</option>
           </select>
-          <button id="scope-find" type="button" aria-expanded="false" aria-controls="scope-search" title="Find a branch (Alt+B)">Find branch</button>
-          <label title="Include origin refs already stored here; this does not fetch"><input id="include-origin" type="checkbox"> Include origin</label>
+          <button id="scope-find" type="button" aria-expanded="false" aria-controls="scope-search" title="Find a branch (Alt+B)" data-i18n-title="Find a branch (Alt+B)" class="control-icon" aria-label="Find branch" data-i18n-aria-label="Find branch"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm4 10 5 5"/></svg></button>
+          <label title="Include origin refs already stored here; this does not fetch" data-i18n-title="Include origin refs already stored here; this does not fetch"><input id="include-origin" type="checkbox"> <span data-i18n="Include origin">Include origin</span></label>
           <span class="history-count" id="count"></span>
         </div>
       </header>
       <div id="scope-search" class="scope-search" hidden>
-        <input id="scope-query" type="search" aria-label="Filter graph branches" placeholder="Type a branch name">
+        <input id="scope-query" type="search" aria-label="Filter graph branches" data-i18n-aria-label="Filter graph branches" placeholder="Type a branch name" data-i18n-placeholder="Type a branch name">
         <span id="scope-result" role="status"></span>
       </div>
       <div class="tools">
-        <label class="search"> <span aria-hidden="true">⌕</span><input type="search" placeholder="Search loaded commits…" aria-label="Search loaded commits" id="query"></label>
+        <label class="search"> <span aria-hidden="true">⌕</span><input type="search" placeholder="Search loaded commits…" data-i18n-placeholder="Search loaded commits…" aria-label="Search loaded commits" data-i18n-aria-label="Search loaded commits" id="query"></label>
         <span id="matches" class="matches" aria-live="polite"></span>
-        <button id="prev" title="Previous match" aria-label="Previous match" disabled>↑</button>
-        <button id="next" title="Next match" aria-label="Next match" disabled>↓</button>
-        <button id="filter" aria-controls="filters" aria-expanded="false">Filters</button>
+        <button id="prev" title="Previous match" data-i18n-title="Previous match" aria-label="Previous match" data-i18n-aria-label="Previous match" disabled>↑</button>
+        <button id="next" title="Next match" data-i18n-title="Next match" aria-label="Next match" data-i18n-aria-label="Next match" disabled>↓</button>
+        <button id="filter" aria-controls="filters" aria-expanded="false" title="Filters" data-i18n-title="Filters" class="control-icon" aria-label="Filters" data-i18n-aria-label="Filters"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v5l-4 2v-7z"/></svg></button>
       </div>
       <div class="filters" id="filters" hidden>
-        <label>Author<input id="author" type="search" placeholder="Name or email"></label>
-        <label>From<input id="from" type="date"></label>
-        <label>Through<input id="through" type="date"></label>
-        <button id="clear">Clear</button>
+        <label><span data-i18n="Author">Author</span><input id="author" type="search" placeholder="Name or email" data-i18n-placeholder="Name or email"></label>
+        <label><span data-i18n="From">From</span><input id="from" type="date"></label>
+        <label><span data-i18n="Through">Through</span><input id="through" type="date"></label>
+        <button id="clear" title="Clear" data-i18n-title="Clear" class="control-icon" aria-label="Clear" data-i18n-aria-label="Clear"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7 7 0 1 1 2 5m-2 2v-4h4"/></svg></button>
       </div>
       <p class="notice" id="notice" role="status" hidden></p>
-      <button type="button" id="working-open" aria-controls="working-panel" aria-pressed="false" disabled>Working Changes</button>
-      <button id="retry-load" type="button" hidden>Retry last load</button>
-      <div id="history-scroll" class="history-scroll" tabindex="0" aria-label="Scrollable commit history">
-        <table aria-label="Commits"><thead><tr><th>Graph</th><th>Commit message</th><th>Author</th><th>Date</th><th>Hash</th></tr></thead><tbody id="history"></tbody></table>
-        <p id="no-commits" hidden>No commits in this view.</p>
-        <button type="button" id="load-older" hidden>Load older commits</button>
+      <button type="button" id="working-open" aria-controls="working-panel" aria-pressed="false" disabled title="Working Changes" data-i18n-title="Working Changes" class="control-icon" aria-label="Working Changes" data-i18n-aria-label="Working Changes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h8l5 5v13H5z M13 3v5h5 M8 12h7m-7 4h7"/></svg></button>
+      <button id="retry-load" type="button" hidden title="Retry last load" data-i18n-title="Retry last load" class="control-icon" aria-label="Retry last load" data-i18n-aria-label="Retry last load"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5m5 0a8 8 0 1 0-2 5"/></svg></button>
+      <div id="history-scroll" class="history-scroll" tabindex="0" aria-label="Scrollable commit history" data-i18n-aria-label="Scrollable commit history">
+        <table aria-label="Commits" data-i18n-aria-label="Commits"><thead><tr><th data-i18n="Graph">Graph</th><th data-i18n="Commit message">Commit message</th><th data-i18n="Author">Author</th><th data-i18n="Date">Date</th><th data-i18n="Hash">Hash</th></tr></thead><tbody id="history"></tbody></table>
+        <p id="no-commits" hidden data-i18n="No commits in this view.">No commits in this view.</p>
+        <button type="button" id="load-older" hidden title="Load older commits" data-i18n-title="Load older commits" class="control-icon" aria-label="Load older commits" data-i18n-aria-label="Load older commits"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v13m-5-5 5 5 5-5 M5 21h14"/></svg></button>
       </div>
     </section>
-    <div id="resize-inspector" class="panel-resizer" role="separator" tabindex="0" aria-label="Resize details" aria-orientation="vertical" aria-controls="inspector" title="Drag or use arrow keys to resize; double-click to reset"></div>
-    <aside id="inspector" class="inspector" aria-label="Commit inspector">
-      <header id="commit-heading" class="panel-heading"><h2>Commit details</h2><button type="button" class="close-panel" data-close-panel="inspector" aria-label="Close details" title="Close details">×</button></header>
-      <section id="working-panel" aria-label="Working Changes" hidden>
-        <header><h2>Working Changes</h2><button type="button" id="working-refresh">Refresh</button><button type="button" class="close-panel" data-close-panel="inspector" aria-label="Close details" title="Close details">×</button></header>
+    <div id="resize-inspector" class="panel-resizer" role="separator" tabindex="0" aria-label="Resize details" data-i18n-aria-label="Resize details" aria-orientation="vertical" aria-controls="inspector" title="Drag or use arrow keys to resize; double-click to reset" data-i18n-title="Drag or use arrow keys to resize; double-click to reset"></div>
+    <aside id="inspector" class="inspector" aria-label="Commit inspector" data-i18n-aria-label="Commit inspector">
+      <header id="commit-heading" class="panel-heading"><h2 data-i18n="Commit details">Commit details</h2><button type="button" class="close-panel" data-close-panel="inspector" aria-label="Close details" data-i18n-aria-label="Close details" title="Close details" data-i18n-title="Close details">×</button></header>
+      <section id="working-panel" aria-label="Working Changes" data-i18n-aria-label="Working Changes" hidden>
+        <header><h2 data-i18n="Working Changes">Working Changes</h2><button type="button" id="working-refresh" title="Refresh" data-i18n-title="Refresh" class="control-icon" aria-label="Refresh" data-i18n-aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5m5 0a8 8 0 1 0-2 5"/></svg></button><button type="button" class="close-panel" data-close-panel="inspector" aria-label="Close details" data-i18n-aria-label="Close details" title="Close details" data-i18n-title="Close details">×</button></header>
         <p id="working-status" role="status"></p>
         <p id="working-conflict-guide" hidden></p>
         <div id="working-files"></div>
         <section id="working-preview" hidden>
           <h3 id="working-file"></h3>
           <div class="working-actions">
-            <button type="button" id="working-diff-mode">Diff mode</button>
-            <button type="button" id="working-diff-focus">Focus diff</button>
-            <button type="button" id="working-conflict-editor" hidden>Open in text editor</button>
-            <button type="button" id="working-stage-file">Stage file</button>
-            <button type="button" id="working-stage-lines">Stage selected lines</button>
+            <button type="button" id="working-diff-mode" class="control-icon" aria-label="Side by side" title="Side by side" data-i18n-aria-label="Side by side" data-i18n-title="Side by side"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z M12 5v14"/></svg></button>
+            <button type="button" id="working-diff-focus" class="control-icon" aria-label="Full width" title="Full width" data-i18n-aria-label="Full width" data-i18n-title="Full width"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button>
+            <button type="button" id="working-conflict-editor" hidden data-i18n="Open in text editor">Open in text editor</button>
+            <button type="button" id="working-stage-file" data-i18n="Stage file">Stage file</button>
+            <button type="button" id="working-stage-lines" data-i18n="Stage selected lines">Stage selected lines</button>
           </div>
-          <div id="working-diff" class="diff-view" tabindex="0" aria-label="Working diff"></div>
+          <div id="working-diff" class="diff-view" tabindex="0" aria-label="Working diff" data-i18n-aria-label="Working diff"></div>
         </section>
         <section id="working-commit-box">
-          <label for="working-message">Commit message</label>
+          <label for="working-message" data-i18n="Commit message">Commit message</label>
           <textarea id="working-message" rows="3" maxlength="65536"></textarea>
           <div id="working-draft-status" role="status"></div>
-          <button type="button" class="primary" id="working-commit" disabled>Commit staged changes</button>
-          <button type="button" id="working-discard" disabled>Discard draft</button>
-          <div id="working-discard-confirmation" role="group" aria-label="Discard commit message draft" hidden>
-            <p>Discard this draft? This only removes the message, not your staged changes.</p>
-            <button type="button" id="working-draft-keep">Keep draft</button>
-            <button type="button" id="working-draft-discard">Confirm discard draft</button>
+          <button type="button" class="primary" id="working-commit" disabled data-i18n="Commit staged changes">Commit staged changes</button>
+          <button type="button" id="working-discard" disabled data-i18n="Discard draft">Discard draft</button>
+          <div id="working-discard-confirmation" role="group" aria-label="Discard commit message draft" data-i18n-aria-label="Discard commit message draft" hidden>
+            <p data-i18n="Discard this draft? This only removes the message, not your staged changes.">Discard this draft? This only removes the message, not your staged changes.</p>
+            <button type="button" id="working-draft-keep" data-i18n="Keep draft">Keep draft</button>
+            <button type="button" id="working-draft-discard" data-i18n="Confirm discard draft">Confirm discard draft</button>
           </div>
         </section>
       </section>
-      <p id="no-selection">Select a commit to see its changes.</p>
+      <p id="no-selection" data-i18n="Select a commit to see its changes.">Select a commit to see its changes.</p>
       <div id="details" hidden>
         <div class="summary">
-          <div class="id"><code id="hash"></code><button id="copy" aria-label="Copy commit hash">Copy</button></div>
+          <div class="id"><code id="hash"></code><button id="copy" title="Copy commit hash" data-i18n-title="Copy commit hash" class="control-icon" aria-label="Copy commit hash" data-i18n-aria-label="Copy commit hash"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h11v11H9z M15 5V4H4v11h1"/></svg></button></div>
           <h3 id="subject"></h3>
           <p id="metadata"></p>
           <p id="parents" class="parents"></p>
         </div>
         <pre id="message" hidden></pre>
-        <section class="changed" aria-label="Changed files">
-          <h3>Changed files <span id="file-count"></span></h3>
+        <section class="changed" aria-label="Changed files" data-i18n-aria-label="Changed files">
+          <h3><span data-i18n="Changed files">Changed files</span> <span id="file-count"></span></h3>
           <p id="base" hidden></p>
           <p id="detail-status" role="status"></p>
           <ul id="files"></ul>
         </section>
-        <section class="diff" id="diff-region" aria-label="File diff" hidden>
+        <section class="diff" id="diff-region" aria-label="File diff" data-i18n-aria-label="File diff" hidden>
           <h3 id="file-name"></h3>
           <div class="diff-tools">
-            <button id="diff-mode" type="button" aria-pressed="false">Side by side</button>
-            <button id="diff-focus" type="button">Full width</button>
+            <button id="diff-mode" type="button" aria-pressed="false" class="control-icon" aria-label="Side by side" title="Side by side" data-i18n-aria-label="Side by side" data-i18n-title="Side by side"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z M12 5v14"/></svg></button>
+            <button id="diff-focus" type="button" class="control-icon" aria-label="Full width" title="Full width" data-i18n-aria-label="Full width" data-i18n-title="Full width"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button>
           </div>
-          <div class="diff-view" id="patch" tabindex="0" aria-label="Diff lines"></div>
+          <div class="diff-view" id="patch" tabindex="0" aria-label="Diff lines" data-i18n-aria-label="Diff lines"></div>
         </section>
       </div>
     </aside>
   </main>
   <dialog id="sync-dialog" aria-labelledby="sync-title">
-    <div class="compare-heading"><h2 id="sync-title">Sync with origin</h2><button type="button" id="sync-close">Close</button></div>
+    <div class="compare-heading"><h2 id="sync-title" data-i18n="Sync with origin">Sync with origin</h2><button type="button" id="sync-close" title="Close" data-i18n-title="Close" class="control-icon" aria-label="Close" data-i18n-aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
     <p id="sync-summary"></p>
     <div class="working-actions">
-      <button type="button" id="sync-fetch">Fetch origin</button>
-      <button type="button" id="sync-pull">Pull (fast-forward only)</button>
-      <button type="button" id="sync-push">Push to origin</button>
-      <input id="sync-new-branch" aria-label="New origin branch name" placeholder="New origin branch name" maxlength="255" hidden>
+      <button type="button" id="sync-fetch" data-i18n="Fetch origin">Fetch origin</button>
+      <button type="button" id="sync-pull" data-i18n="Pull (fast-forward only)">Pull (fast-forward only)</button>
+      <button type="button" id="sync-push" data-i18n="Push to origin">Push to origin</button>
+      <input id="sync-new-branch" aria-label="New origin branch name" data-i18n-aria-label="New origin branch name" placeholder="New origin branch name" data-i18n-placeholder="New origin branch name" maxlength="255" hidden>
     </div>
     <section aria-labelledby="cleanup-title">
-      <h3 id="cleanup-title">Clean up local branches</h3>
-      <p>After Fetch origin, preview what has merged into a local base and has lost its tracked origin branch.</p>
-      <label>Merged into <select id="cleanup-base"></select></label>
-      <button type="button" id="cleanup-preview">Preview cleanup</button>
+      <h3 id="cleanup-title" data-i18n="Clean up local branches">Clean up local branches</h3>
+      <p data-i18n="After Fetch origin, preview what has merged into a local base and has lost its tracked origin branch.">After Fetch origin, preview what has merged into a local base and has lost its tracked origin branch.</p>
+      <label><span data-i18n="Merged into">Merged into</span> <select id="cleanup-base"></select></label>
+      <button type="button" id="cleanup-preview" data-i18n="Preview cleanup">Preview cleanup</button>
       <div id="cleanup-list"></div>
-      <label><input type="checkbox" id="cleanup-confirm"> Confirm deleting the selected local branches</label>
-      <button type="button" id="cleanup-delete">Delete selected</button>
+      <label><input type="checkbox" id="cleanup-confirm"> <span data-i18n="Confirm deleting the selected local branches">Confirm deleting the selected local branches</span></label>
+      <button type="button" id="cleanup-delete" data-i18n="Delete selected">Delete selected</button>
     </section>
     <p role="status" id="sync-result"></p>
   </dialog>
   <dialog id="compare-dialog" aria-labelledby="compare-title">
-    <div class="compare-heading"><h2 id="compare-title">Compare branches</h2><button id="compare-close" type="button">Close</button></div>
+    <div class="compare-heading"><h2 id="compare-title" data-i18n="Compare branches">Compare branches</h2><button id="compare-close" type="button" title="Close" data-i18n-title="Close" class="control-icon" aria-label="Close" data-i18n-aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
     <form id="compare-form">
-      <label>Base <select id="compare-base"></select></label>
-      <label>Compare <select id="compare-target"></select></label>
-      <button type="submit" id="compare-submit">Compare branches</button>
+      <label><span data-i18n="Base">Base</span> <select id="compare-base"></select></label>
+      <label><span data-i18n="Compare">Compare</span> <select id="compare-target"></select></label>
+      <button type="submit" id="compare-submit" data-i18n="Compare branches">Compare branches</button>
     </form>
     <p id="compare-status" role="status"></p>
     <div id="compare-results" hidden>
       <div class="compare-commits">
-        <section><h3>Only in base</h3><ul id="compare-base-only"></ul></section>
-        <section><h3>Only in compare branch</h3><ul id="compare-target-only"></ul></section>
+        <section><h3 data-i18n="Only in base">Only in base</h3><ul id="compare-base-only"></ul></section>
+        <section><h3 data-i18n="Only in compare branch">Only in compare branch</h3><ul id="compare-target-only"></ul></section>
       </div>
       <section id="compare-preview" class="compare-files">
-        <section><h3>Files changed since merge base</h3><div id="compare-files"></div></section>
-        <section><div class="working-actions"><button type="button" id="compare-diff-mode">Diff mode</button><button type="button" id="compare-diff-focus">Focus diff</button></div>
-        <div id="compare-diff" class="diff-view" tabindex="0" aria-label="Comparison diff"></div></section>
+        <section><h3 data-i18n="Files changed since merge base">Files changed since merge base</h3><div id="compare-files"></div></section>
+        <section><div class="working-actions"><button type="button" id="compare-diff-mode" class="control-icon" aria-label="Side by side" title="Side by side" data-i18n-aria-label="Side by side" data-i18n-title="Side by side"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z M12 5v14"/></svg></button><button type="button" id="compare-diff-focus" class="control-icon" aria-label="Full width" title="Full width" data-i18n-aria-label="Full width" data-i18n-title="Full width"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button></div>
+        <div id="compare-diff" class="diff-view" tabindex="0" aria-label="Comparison diff" data-i18n-aria-label="Comparison diff"></div></section>
       </section>
     </div>
   </dialog>
   <dialog id="branch-dialog" aria-labelledby="branch-title">
     <form id="branch-form">
-      <h2 id="branch-title">Manage branches</h2>
+      <h2 id="branch-title" data-i18n="Manage branches">Manage branches</h2>
       <p id="branch-repo" class="branch-help"></p>
       <div class="branch-options">
-        <label>Action<select id="branch-action"><option value="create">Create</option><option value="rename">Rename</option><option value="delete">Delete</option></select></label>
-        <label>Destination<select id="branch-target"><option value="local">Local</option><option value="origin">origin</option></select></label>
+        <label><span data-i18n="Action">Action</span><select id="branch-action"><option value="create" data-i18n="Create">Create</option><option value="rename" data-i18n="Rename">Rename</option><option value="delete" data-i18n="Delete">Delete</option></select></label>
+        <label><span data-i18n="Destination">Destination</span><select id="branch-target"><option value="local" data-i18n="Local">Local</option><option value="origin">origin</option></select></label>
       </div>
-      <label id="branch-name-label">Branch name<input id="branch-name" list="branch-suggestions" required maxlength="255" autocomplete="off"></label>
+      <label id="branch-name-label"><span data-i18n="Branch name">Branch name</span><input id="branch-name" list="branch-suggestions" required maxlength="255" autocomplete="off"></label>
       <datalist id="branch-suggestions"></datalist>
-      <label id="branch-new-label" hidden>New branch name<input id="branch-new-name" maxlength="255" autocomplete="off"></label>
+      <label id="branch-new-label" hidden><span data-i18n="New branch name">New branch name</span><input id="branch-new-name" maxlength="255" autocomplete="off"></label>
       <p id="branch-help" class="branch-help"></p>
       <label id="branch-confirm-label" class="branch-confirm" hidden><input id="branch-confirm" type="checkbox"> <span id="branch-confirm-text"></span></label>
       <p id="branch-status" role="alert"></p>
-      <div class="branch-actions"><button id="branch-cancel" type="button">Cancel</button><button id="branch-apply" class="primary" type="submit">Create branch</button></div>
+      <div class="branch-actions"><button id="branch-cancel" type="button" data-i18n="Cancel">Cancel</button><button id="branch-apply" class="primary" type="submit" data-i18n="Create branch">Create branch</button></div>
     </form>
   </dialog>
-  <footer><span id="footer-repo">No repository open</span><span>Local history</span></footer>
+  <footer><span id="footer-repo" data-i18n="No repository open">No repository open</span><span data-i18n="Local history">Local history</span></footer>
 </body>
 </html>
