@@ -126,7 +126,20 @@ async function click(selector) {
   await until(selector + ' is actionable', () => enabled(selector));
   const found = await wd('/element', 'POST', { using: 'css selector', value: selector });
   const id = found['element-6066-11e4-a52e-4f735466cecf'];
-  await wd('/element/' + id + '/click', 'POST', {});
+  // Working Changes now has a scrollable parent in addition to the patch.
+  // Center the actual DOM target before WebDriver calculates its click point.
+  await evaluate(`const target = document.querySelector(arguments[0]);
+    if (target?.closest('#working-panel')) target.scrollIntoView({ block: 'center', inline: 'nearest' });`, selector);
+  try {
+    await wd('/element/' + id + '/click', 'POST', {});
+  } catch (error) {
+    const hit = await evaluate(`const target = document.querySelector(arguments[0]);
+      if (!target) return 'detached';
+      const box = target.getBoundingClientRect();
+      const point = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return String(point?.id || point?.className || point?.tagName || 'outside the viewport');`, selector);
+    throw new Error('WebDriver click failed for ' + selector + ' (center hit: ' + hit + ')', { cause: error });
+  }
   await sleep(450);
 }
 async function type(selector, value) {
