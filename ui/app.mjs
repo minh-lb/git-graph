@@ -486,7 +486,8 @@ function render(previousId, keepExpanded = expanded) {
   $('workspace').hidden = false;
   $('repo').textContent = view.repository;
   $('repo').title = view.directory;
-  $('head').textContent = 'HEAD · ' + view.head;
+  $('head').textContent = $('working-head').textContent = 'HEAD · ' + view.head;
+  $('working-head').title = view.head;
   rawText($('footer-repo'), view.directory);
   $('footer-repo').title = view.directory;
   const scope = $('scope');

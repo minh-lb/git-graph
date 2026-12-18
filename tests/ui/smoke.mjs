@@ -495,9 +495,28 @@ try {
     await page.waitForFunction(() => document.documentElement.dataset.nativeTheme === 'dark');
     assert.equal(await page.locator('html').evaluate(node => getComputedStyle(node).backgroundColor), darkBackground);
 
-    await page.getByRole('button', { name: 'Working Changes', exact: true }).click();
+    const workingRow = page.getByRole('button', { name: 'Working Changes', exact: true });
     const work = page.getByRole('region', { name: 'Working Changes' });
+    assert.equal(await workingRow.getAttribute('aria-expanded'), 'false');
+    const workBounds = await workingRow.boundingBox();
+    const historyBoundsForWork = await page.locator('#history-scroll').boundingBox();
+    assert.ok(workBounds && historyBoundsForWork && workBounds.width >= historyBoundsForWork.width - 24);
+    assert.ok(workBounds.y + workBounds.height <= historyBoundsForWork.y, 'working changes appear above the commit list');
+    assert.equal(await work.isVisible(), false);
+    const commitCount = await page.locator('#history tr.commit').count();
+    await workingRow.press('Enter');
+    await work.getByRole('button', { name: 'M src/working.rs', exact: true }).waitFor();
+    assert.equal(await workingRow.getAttribute('aria-expanded'), 'true');
+    assert.equal(await page.locator('#history tr.commit').count(), commitCount, 'working changes are not a commit');
+    await workingRow.press('Escape');
+    assert.equal(await work.isVisible(), false);
+    assert.equal(await workingRow.evaluate(node => node === document.activeElement), true);
+    await workingRow.click();
     await work.getByRole('button', { name: 'M src/working.rs', exact: true }).click();
+    if (process.env.GIT_GRAPH_WORKING_SCREENSHOT) {
+      await work.getByText('+selected update', { exact: true }).waitFor();
+      await page.locator('.history').screenshot({ path: process.env.GIT_GRAPH_WORKING_SCREENSHOT });
+    }
     await work.getByRole('button', { name: 'Select hunk 1' }).click();
     await work.getByRole('button', { name: 'Stage selected lines (1)', exact: true }).click();
     await work.getByRole('heading', { name: 'Staged · 1', exact: true }).waitFor();
