@@ -142,3 +142,33 @@ jobs:
             installers/*.deb installers/*.dmg installers/SHA256SUMS.txt
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url \
             --jq 'if (.isDraft == false) and (.assets | length == 5) then .url else error("Release is incomplete") end'
+
+      - name: Remove the integrated comparison work branch
+        if: github.ref_type == 'branch' && env.TAG == 'v0.3.0'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branch=feat/gg-next-compare
+          ref="refs/heads/$branch"
+          expected=76212e8b7ec6316754cc11d54e52e3925e21b416
+          # PR #30 carries the comparison and history changes under a squash SHA.
+          # Do not delete a repurposed branch or one used by an open PR.
+          test "$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$GITHUB_REPOSITORY_OWNER:$branch" --jq length)" = 0
+          test "$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f base="$branch" --jq length)" = 0
+          gh auth setup-git --hostname github.com
+          actual=$(git ls-remote --exit-code origin "$ref") || {
+            status=$?
+            if [[ "$status" == 2 ]]; then echo "Comparison branch already absent."; exit 0; fi
+            exit "$status"
+          }
+          [[ "${actual%%$'\t'*}" == "$expected" ]] || { echo "Comparison branch changed; not deleting." >&2; exit 1; }
+          git push --force-with-lease="$ref:$expected" origin ":$ref"
+          if git ls-remote --exit-code origin "$ref"; then
+            echo "Comparison branch still exists." >&2
+            exit 1
+          else
+            test "$?" -eq 2
+          fi
