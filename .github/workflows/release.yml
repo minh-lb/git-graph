@@ -79,6 +79,7 @@ jobs:
     permissions:
       actions: read
       contents: write
+      pull-requests: read
     env:
       TAG: ${{ needs.version.outputs.tag }}
       TARGET_COMMIT: ${{ needs.version.outputs.commit }}
@@ -156,8 +157,6 @@ jobs:
           expected=76212e8b7ec6316754cc11d54e52e3925e21b416
           # PR #30 carries the comparison and history changes under a squash SHA.
           # Do not delete a repurposed branch or one used by an open PR.
-          test "$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$GITHUB_REPOSITORY_OWNER:$branch" --jq length)" = 0
-          test "$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f base="$branch" --jq length)" = 0
           gh auth setup-git --hostname github.com
           actual=$(git ls-remote --exit-code origin "$ref") || {
             status=$?
@@ -165,6 +164,8 @@ jobs:
             exit "$status"
           }
           [[ "${actual%%$'\t'*}" == "$expected" ]] || { echo "Comparison branch changed; not deleting." >&2; exit 1; }
+          test "$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$GITHUB_REPOSITORY_OWNER:$branch" --jq length)" = 0
+          test "$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f base="$branch" --jq length)" = 0
           git push --force-with-lease="$ref:$expected" origin ":$ref"
           if git ls-remote --exit-code origin "$ref"; then
             echo "Comparison branch still exists." >&2
