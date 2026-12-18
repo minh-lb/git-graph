@@ -128,11 +128,18 @@ async function runCase(browser, wide) {
       }
       await page.waitForFunction(() => document.getElementById('scope').textContent === 'work/topic-64');
       assert.equal(await rows.count(), 7);
-      const selected = await page.locator('#subject').textContent();
+      const selected = await page.locator('#history tr.commit.selected .commit-subject').textContent();
       assert.equal(selected, 'Update README entry 64');
       if (await dropdown.count()) await dropdown.selectOption('');
       else await page.locator('#refs button.scope-button').first().click();
       await page.waitForFunction(() => document.querySelectorAll('#history tr.commit').length === 500);
+      const third = rows.nth(2);
+      await third.click();
+      await page.locator('#history tr.commit.selected + tr #details').waitFor();
+      assert.equal(await page.locator('.inline-graph line').count(), 64, 'all active lanes stay connected below an expanded row');
+      await third.press('Escape');
+      assert.equal(await page.locator('#history #details').count(), 0);
+
     }
 
     const result = await page.evaluate(async ({ samples, wide }) => {
