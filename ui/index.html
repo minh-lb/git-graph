@@ -95,7 +95,14 @@
         <section id="working-commit-box">
           <label for="working-message">Commit message</label>
           <textarea id="working-message" rows="3" maxlength="65536"></textarea>
+          <div id="working-draft-status" role="status"></div>
           <button type="button" class="primary" id="working-commit" disabled>Commit staged changes</button>
+          <button type="button" id="working-discard" disabled>Discard draft</button>
+          <div id="working-discard-confirmation" role="group" aria-label="Discard commit message draft" hidden>
+            <p>Discard this draft? This only removes the message, not your staged changes.</p>
+            <button type="button" id="working-draft-keep">Keep draft</button>
+            <button type="button" id="working-draft-discard">Confirm discard draft</button>
+          </div>
         </section>
       </section>
       <p id="no-selection">Select a commit to see its changes.</p>

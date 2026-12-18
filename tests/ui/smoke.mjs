@@ -55,6 +55,8 @@ try {
     let active = { kind: 'all' };
     let includeOrigin = false;
     let picker = 0;
+    let repo = 1;
+    let recentId = 1;
     const current = selection => {
       active = selection;
       const branch = selection.kind === 'branch' && selection.index === 1;
@@ -76,7 +78,7 @@ try {
         rows[0].cells[0] = 19;
         rows.unshift({ commit: 0, cells: [18], limits: [] });
       }
-      return { revision: ++revision, repo_id: 1, selection, view: { repository: 'git-graph-demo', directory: '/demo/git-graph-demo', head: 'main',
+      return { revision: ++revision, repo_id: recentId, draft_key: String(repo), selection, view: { repository: 'git-graph-demo', directory: '/demo/git-graph-demo', head: 'main',
         refs: refs.filter(ref => includeOrigin || ref.kind !== 'remote'), include_origin: includeOrigin, commits, rows,
         lanes: branch && !originBranch ? 1 : 2, truncated: false } };
     };
@@ -114,8 +116,13 @@ try {
         else recentRepos[index].pinned = payload.pinned;
         return null;
       }
-      if (command === 'open_recent_repository') return current({ kind: 'all' });
+      if (command === 'open_recent_repository') { repo = recentId = payload.id; return current({ kind: 'all' }); }
       if (command === 'open_repository') {
+        if (window.fixtureNextRepository) {
+          [repo, recentId] = window.fixtureNextRepository;
+          delete window.fixtureNextRepository;
+          return current({ kind: 'all' });
+        }
         if (payload?.replaceRecent === 2) return null;
         if (++picker === 1) return null;
         if (picker === 2) throw new Error('not a Git repository');
@@ -405,7 +412,14 @@ try {
     await work.getByRole('button', { name: 'Select hunk 1' }).click();
     await work.getByRole('button', { name: 'Stage selected lines (1)', exact: true }).click();
     await work.getByRole('heading', { name: 'Staged · 1', exact: true }).waitFor();
-    await work.getByLabel('Commit message').fill('Commit staging fixture');
+    const message = work.getByRole('textbox', { name: 'Commit message', exact: true });
+    await message.fill('Simulate a failed commit');
+    await work.getByRole('button', { name: 'Commit staged changes' }).click();
+    await work.getByText(/No staged change/).waitFor();
+    assert.equal(await message.inputValue(), 'Simulate a failed commit');
+    await work.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await work.getByRole('heading', { name: 'Staged · 1', exact: true }).waitFor();
+    await message.fill('Commit staging fixture');
     await work.getByRole('button', { name: 'Commit staged changes' }).click();
     await page.locator('#notice').filter({ hasText: 'Committed' }).waitFor();
 
@@ -440,13 +454,72 @@ try {
     await sync.getByRole('button', { name: 'Delete selected' }).click();
     await sync.getByText('Deleted topic/done', { exact: true }).waitFor();
     await sync.getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('button', { name: 'Working Changes', exact: true }).click();
+    assert.equal(await message.inputValue(), '');
+    await message.fill('First repository draft\n\nUnfinished body');
+    await page.evaluate(() => { window.fixtureNextRepository = [42, 1]; });
+    await page.locator('#open').click();
+    await page.getByRole('button', { name: 'Working Changes', exact: true }).click();
+    assert.equal(await message.inputValue(), '');
+    await message.fill('Second repository draft');
+    await page.evaluate(() => { window.fixtureNextRepository = [1, 71]; });
+    await page.locator('#open').click();
+    await page.getByRole('button', { name: 'Working Changes', exact: true }).click();
+    assert.equal(await message.inputValue(), 'First repository draft\n\nUnfinished body');
+
+    await page.reload();
+    await page.getByRole('button', { name: 'Open /demo/git-graph-demo' }).click();
+    await page.getByRole('button', { name: 'Working Changes', exact: true }).click();
+    assert.equal(await message.inputValue(), 'First repository draft\n\nUnfinished body');
+    await work.getByRole('button', { name: 'Discard draft', exact: true }).click();
+    await work.getByRole('button', { name: 'Keep draft', exact: true }).click();
+    assert.equal(await message.inputValue(), 'First repository draft\n\nUnfinished body');
+    await work.getByRole('button', { name: 'Discard draft', exact: true }).click();
+    await work.getByRole('button', { name: 'Confirm discard draft', exact: true }).click();
+    assert.equal(await message.inputValue(), '');
+    await page.reload();
+    await page.getByRole('button', { name: 'Open /demo/git-graph-demo' }).click();
+    await page.getByRole('button', { name: 'Working Changes', exact: true }).click();
+    assert.equal(await message.inputValue(), '');
+    await message.fill('Draft that cannot be discarded');
+    await page.evaluate(() => {
+      const remove = Storage.prototype.removeItem;
+      const write = Storage.prototype.setItem;
+      Storage.prototype.removeItem = function (key) {
+        if (key.startsWith('git-graph.commit-draft.')) throw new DOMException('Blocked', 'SecurityError');
+        return remove.call(this, key);
+      };
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith('git-graph.commit-draft.')) throw new DOMException('Full', 'QuotaExceededError');
+        return write.call(this, key, value);
+      };
+    });
+    await work.getByRole('button', { name: 'Discard draft', exact: true }).click();
+    await work.getByRole('button', { name: 'Confirm discard draft', exact: true }).click();
+    await work.getByText('The saved draft could not be removed.').waitFor({ timeout: 4000 });
+    assert.equal(await message.inputValue(), 'Draft that cannot be discarded');
+    await work.getByRole('button', { name: 'Keep draft', exact: true }).click();
+    await message.fill('Draft while storage is full');
+    await work.getByText('Draft could not be saved on this device. Copy it before leaving.').waitFor({ timeout: 4000 });
+    assert.equal(await message.inputValue(), 'Draft while storage is full');
+    await page.addInitScript(() => {
+      const read = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (key) {
+        if (key.startsWith('git-graph.commit-draft.')) throw new DOMException('Blocked', 'SecurityError');
+        return read.call(this, key);
+      };
+    });
+    await page.reload();
+    await page.getByRole('button', { name: 'Open /demo/git-graph-demo' }).click();
+    await page.getByRole('button', { name: 'Working Changes', exact: true }).click();
+    await work.getByText('The saved draft could not be read.').waitFor({ timeout: 4000 });
     assert.deepEqual(errors, []);
   }
   if (capture) {
     const output = process.env.GIT_GRAPH_CAPTURE_DIR || 'test-results';
     await page.screenshot({ path: join(output, 'desktop-preview.png') });
   }
-  console.log('Desktop UI smoke passed: open/cancel/error, lanes, merge detail, patch, stale response, search, dates, branch, tag, reload, compact layout, theme, cached origin and branch management.');
+  console.log('Desktop UI smoke passed: open/cancel/error, lanes, merge detail, patch, stale response, search, dates, branch, tag, reload, compact layout, theme, cached origin, branch management, and persistent repository-scoped commit drafts.');
 } finally {
   await context?.close();
   await browser?.close();

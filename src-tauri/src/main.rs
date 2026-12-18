@@ -50,6 +50,7 @@ struct Snapshot {
     selection: Selection,
     view: View,
     repo_id: Option<u32>,
+    draft_key: Option<String>,
 }
 
 type Reply<T> = Result<T, String>;
@@ -66,6 +67,7 @@ impl Session {
 
     fn replace(&mut self, explorer: Explorer, selection: Selection) -> Reply<Snapshot> {
         let view = explorer.view().map_err(|error| error.to_string())?;
+        let draft_key = explorer.draft_key().map(str::to_owned);
         self.revision += 1;
         self.explorer = Some(explorer);
         self.working.clear();
@@ -75,6 +77,7 @@ impl Session {
             selection,
             view,
             repo_id: self.repo_id,
+            draft_key,
         })
     }
 }

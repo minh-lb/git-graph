@@ -16,7 +16,7 @@ const label = (tag, text) => {
 };
 const diagnostic = error => typeof error === 'string' ? error : (error?.message ?? 'Could not complete the Git action.');
 
-export function installWorkingChanges({ invoke, revision, reveal, setAppBusy, refreshHistory }) {
+export function installWorkingChanges({ invoke, draftKey, revision, reveal, setAppBusy, refreshHistory }) {
   const panel = $('working-panel');
   const launcher = $('working-open');
   const commitBox = $('working-message');
@@ -24,6 +24,12 @@ export function installWorkingChanges({ invoke, revision, reveal, setAppBusy, re
   const stageLines = $('working-stage-lines');
   const commitButton = $('working-commit');
   const refresh = $('working-refresh');
+  const discard = $('working-discard');
+  const confirmDiscard = $('working-discard-confirmation');
+  const keep = $('working-draft-keep');
+  const discardNow = $('working-draft-discard');
+  const draftStatus = $('working-draft-status');
+  const cannotSave = 'Draft could not be saved on this device. Copy it before leaving.';
   let epoch = 0;
   let generation;
   let view;
@@ -45,6 +51,31 @@ export function installWorkingChanges({ invoke, revision, reveal, setAppBusy, re
   });
   const notice = message => { $('working-status').textContent = message; };
 
+  function loadDraft(key) {
+    draftStatus.textContent = '';
+    if (!key) {
+      draftStatus.textContent = 'This checkout does not support saving drafts on this device.';
+      return '';
+    }
+    try { return (localStorage.getItem('git-graph.commit-draft.' + key) ?? '').slice(0, 65536); }
+    catch {
+      draftStatus.textContent = 'The saved draft could not be read.';
+      return '';
+    }
+  }
+
+  function saveDraft(key, value) {
+    if (!key) return !value;
+    try {
+      const name = 'git-graph.commit-draft.' + key;
+      if (value) localStorage.setItem(name, value);
+      else localStorage.removeItem(name);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function controls() {
     const conflict = entry?.side === 'conflict';
     const edit = $('working-conflict-editor');
@@ -64,6 +95,10 @@ export function installWorkingChanges({ invoke, revision, reveal, setAppBusy, re
     stageFile.disabled = pending || !actionable;
     stageLines.disabled = pending || !actionable || !patch?.partial || chosen.length === 0;
     commitButton.disabled = pending || !view?.can_commit || !commitBox.value.trim();
+    commitBox.readOnly = pending;
+    discard.disabled = pending || !commitBox.value;
+    keep.disabled = discardNow.disabled = pending;
+    if (pending || !commitBox.value) confirmDiscard.hidden = true;
     refresh.disabled = pending;
     for (const button of $('working-files').querySelectorAll('button')) button.disabled = pending;
   }
@@ -126,6 +161,8 @@ export function installWorkingChanges({ invoke, revision, reveal, setAppBusy, re
     if (rev == null || pending) return;
     if (!active) {
       active = true;
+      commitBox.value = loadDraft(draftKey());
+      confirmDiscard.hidden = true;
       reveal();
       panel.hidden = false;
       launcher.setAttribute('aria-pressed', 'true');
@@ -151,6 +188,8 @@ export function installWorkingChanges({ invoke, revision, reveal, setAppBusy, re
   async function write(kind, selectedOnly = false) {
     const rev = revision();
     if (!active || pending || rev == null || generation == null) return;
+    const key = draftKey();
+    const message = commitBox.value;
     const previous = entry;
     const request = kind === 'stage' && patch ? {
       entry: entry.id, version: patch.version,
@@ -165,13 +204,15 @@ export function installWorkingChanges({ invoke, revision, reveal, setAppBusy, re
     controls();
     notice(kind === 'commit' ? 'Committing staged changes…' : 'Updating the index…');
     let commit;
+    let clearFailed = false;
     try {
       const args = { revision: rev, generation };
       const result = kind === 'commit'
-        ? await invoke('working_commit', { ...args, message: commitBox.value })
+        ? await invoke('working_commit', { ...args, message })
         : await invoke('working_stage', { ...args, request });
-      if (!active || run !== epoch || rev !== revision()) return;
       commit = result.commit;
+      if (commit) clearFailed = !saveDraft(key, '');
+      if (!active || run !== epoch || rev !== revision()) return;
       if (commit) commitBox.value = '';
       if (result.next) render(result.next, previous);
       else {
@@ -190,7 +231,7 @@ export function installWorkingChanges({ invoke, revision, reveal, setAppBusy, re
       setAppBusy(false);
       controls();
     }
-    if (commit) await refreshHistory(commit);
+    if (commit) await refreshHistory(commit, clearFailed);
   }
 
   $('working-conflict-editor').addEventListener('click', async () => {
@@ -213,7 +254,30 @@ export function installWorkingChanges({ invoke, revision, reveal, setAppBusy, re
   refresh.addEventListener('click', () => void open());
   stageFile.addEventListener('click', () => void write('stage'));
   stageLines.addEventListener('click', () => void write('stage', true));
-  commitBox.addEventListener('input', controls);
+  commitBox.addEventListener('input', () => {
+    draftStatus.textContent = saveDraft(draftKey(), commitBox.value)
+      ? '' : commitBox.value ? cannotSave : 'The saved draft could not be removed.';
+    controls();
+  });
+  discard.addEventListener('click', () => {
+    confirmDiscard.hidden = false;
+    keep.focus();
+  });
+  keep.addEventListener('click', () => {
+    confirmDiscard.hidden = true;
+    discard.focus();
+  });
+  discardNow.addEventListener('click', () => {
+    if (!saveDraft(draftKey(), '')) {
+      draftStatus.textContent = 'The saved draft could not be removed.';
+      return;
+    }
+    draftStatus.textContent = '';
+    commitBox.value = '';
+    confirmDiscard.hidden = true;
+    controls();
+    commitBox.focus();
+  });
   commitButton.addEventListener('click', () => void write('commit'));
   controls();
 

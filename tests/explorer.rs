@@ -117,3 +117,43 @@ fn defaults_to_local_branches_and_can_show_cached_origin_without_fetch() {
     assert_eq!(local_again.scope_index(), None);
     assert_eq!(local_again.view().unwrap().commits.len(), 1);
 }
+
+#[test]
+fn draft_identity_separates_linked_and_recreated_worktrees() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main");
+    let linked = dir.path().join("linked");
+    fs::create_dir(&main).unwrap();
+    git(&main, &["init", "-b", "main"]);
+    git(&main, &["config", "user.name", "Demo"]);
+    git(&main, &["config", "user.email", "demo@example.invalid"]);
+    git(&main, &["commit", "--allow-empty", "-m", "Initial"]);
+    let runner = GitRunner::resolve().unwrap();
+    let key = |path: &Path| {
+        Explorer::open(&runner, path, None)
+            .unwrap()
+            .draft_key()
+            .unwrap()
+            .to_owned()
+    };
+    let original = key(&main);
+    git(
+        &main,
+        &["worktree", "add", "-b", "topic", linked.to_str().unwrap()],
+    );
+    let related = key(&linked);
+    assert_ne!(original, related);
+    assert_eq!(key(&main), original);
+    git(&linked, &["commit", "--allow-empty", "-m", "Linked"]);
+    assert_eq!(key(&linked), related);
+
+    fs::rename(main.join(".git"), dir.path().join("old-admin")).unwrap();
+    git(&main, &["init", "-b", "main"]);
+    let reinitialized = key(&main);
+    assert_ne!(reinitialized, original);
+
+    fs::rename(&main, dir.path().join("old-main")).unwrap();
+    fs::create_dir(&main).unwrap();
+    git(&main, &["init", "-b", "main"]);
+    assert_ne!(key(&main), reinitialized);
+}
