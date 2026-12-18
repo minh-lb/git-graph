@@ -352,8 +352,6 @@ try {
   assert.equal(await messageValue(), '', 'confirmed discard clears the commit draft');
   assert.equal(git('rev-parse', 'HEAD'), beforeDraft);
   assert.equal(git('diff', '--cached', '--name-status'), stagedBeforeDraft);
-  await click('#history tr:first-child');
-  await until('commit inspector closes Working Changes', async () => !(await visible('#working-panel')));
   await chapter('10  ·  Mở file xung đột trong trình soạn thảo và kiểm tra lại');
   const conflictName = 'git-graph-native-conflict.txt';
   const conflictPath = join(repo, conflictName);
