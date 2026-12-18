@@ -52,7 +52,11 @@
             <option value="" data-i18n="All branches">All branches</option>
           </select>
           <button id="scope-find" type="button" aria-expanded="false" aria-controls="scope-search" title="Find a branch (Alt+B)" data-i18n-title="Find a branch (Alt+B)" class="control-icon" aria-label="Find branch" data-i18n-aria-label="Find branch"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm4 10 5 5"/></svg></button>
-          <label title="Include origin refs already stored here; this does not fetch" data-i18n-title="Include origin refs already stored here; this does not fetch"><input id="include-origin" type="checkbox"> <span data-i18n="Include origin">Include origin</span></label>
+          <label class="origin-switch" title="Include origin refs already stored here; this does not fetch" data-i18n-title="Include origin refs already stored here; this does not fetch">
+            <input id="include-origin" type="checkbox" role="switch">
+            <span class="origin-switch-track" aria-hidden="true"></span>
+            <span data-i18n="Include origin">Include origin</span>
+          </label>
           <span class="history-count" id="count"></span>
         </div>
       </header>
