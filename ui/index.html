@@ -91,8 +91,8 @@
         <section id="working-preview" hidden>
           <h3 id="working-file"></h3>
           <div class="working-actions">
-            <button type="button" id="working-diff-mode" data-i18n="Diff mode">Diff mode</button>
-            <button type="button" id="working-diff-focus" data-i18n="Focus diff">Focus diff</button>
+            <button type="button" id="working-diff-mode" class="control-icon" aria-label="Side by side" title="Side by side" data-i18n-aria-label="Side by side" data-i18n-title="Side by side"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z M12 5v14"/></svg></button>
+            <button type="button" id="working-diff-focus" class="control-icon" aria-label="Full width" title="Full width" data-i18n-aria-label="Full width" data-i18n-title="Full width"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button>
             <button type="button" id="working-conflict-editor" hidden data-i18n="Open in text editor">Open in text editor</button>
             <button type="button" id="working-stage-file" data-i18n="Stage file">Stage file</button>
             <button type="button" id="working-stage-lines" data-i18n="Stage selected lines">Stage selected lines</button>
@@ -130,8 +130,8 @@
         <section class="diff" id="diff-region" aria-label="File diff" data-i18n-aria-label="File diff" hidden>
           <h3 id="file-name"></h3>
           <div class="diff-tools">
-            <button id="diff-mode" type="button" aria-pressed="false" data-i18n="Side by side">Side by side</button>
-            <button id="diff-focus" type="button" data-i18n="Full width">Full width</button>
+            <button id="diff-mode" type="button" aria-pressed="false" class="control-icon" aria-label="Side by side" title="Side by side" data-i18n-aria-label="Side by side" data-i18n-title="Side by side"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z M12 5v14"/></svg></button>
+            <button id="diff-focus" type="button" class="control-icon" aria-label="Full width" title="Full width" data-i18n-aria-label="Full width" data-i18n-title="Full width"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button>
           </div>
           <div class="diff-view" id="patch" tabindex="0" aria-label="Diff lines" data-i18n-aria-label="Diff lines"></div>
         </section>
@@ -173,7 +173,7 @@
       </div>
       <section id="compare-preview" class="compare-files">
         <section><h3 data-i18n="Files changed since merge base">Files changed since merge base</h3><div id="compare-files"></div></section>
-        <section><div class="working-actions"><button type="button" id="compare-diff-mode" data-i18n="Diff mode">Diff mode</button><button type="button" id="compare-diff-focus" data-i18n="Focus diff">Focus diff</button></div>
+        <section><div class="working-actions"><button type="button" id="compare-diff-mode" class="control-icon" aria-label="Side by side" title="Side by side" data-i18n-aria-label="Side by side" data-i18n-title="Side by side"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3z M12 5v14"/></svg></button><button type="button" id="compare-diff-focus" class="control-icon" aria-label="Full width" title="Full width" data-i18n-aria-label="Full width" data-i18n-title="Full width"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button></div>
         <div id="compare-diff" class="diff-view" tabindex="0" aria-label="Comparison diff" data-i18n-aria-label="Comparison diff"></div></section>
       </section>
     </div>

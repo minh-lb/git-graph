@@ -487,7 +487,7 @@ function render(previousId) {
   $('repo').textContent = view.repository;
   $('repo').title = view.directory;
   $('head').textContent = 'HEAD · ' + view.head;
-  $('footer-repo').textContent = view.directory;
+  rawText($('footer-repo'), view.directory);
   $('footer-repo').title = view.directory;
   const scope = $('scope');
   if (selection.kind === 'branch') {

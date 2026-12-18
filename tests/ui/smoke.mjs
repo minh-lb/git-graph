@@ -278,6 +278,7 @@ try {
     assert.deepEqual(selectedLines, [4]);
     await mode.click();
     assert.equal(await mode.getAttribute('aria-pressed'), 'true');
+    assert.equal(await mode.locator('svg').count(), 1);
     assert.ok(await page.locator('#patch .diff-pair').count() > 0);
     assert.equal(await page.locator('#file-name').textContent(), pathBeforeMode);
     await focus.click();
@@ -588,6 +589,7 @@ try {
     const language = page.locator('#language');
     await language.selectOption('vi');
     assert.equal(await page.locator('html').getAttribute('lang'), 'vi');
+    assert.equal(await page.locator('#footer-repo').textContent(), '/demo/git-graph-demo');
     await page.getByRole('combobox', { name: 'Ngôn ngữ' }).waitFor();
     await page.getByRole('button', { name: 'Mở repo…' }).waitFor();
     await page.getByText('Nhánh cục bộ', { exact: true }).waitFor();

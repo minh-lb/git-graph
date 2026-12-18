@@ -76,6 +76,15 @@ const node = (tag, className, value) => {
   return result;
 };
 
+function labelControl(button, key) {
+  if (button.classList.contains('control-icon')) {
+    setAttr(button, 'aria-label', key);
+    setAttr(button, 'title', key);
+  } else {
+    setText(button, key);
+  }
+}
+
 export function createDiffView({ viewport, modeButton, focusButton, region, selectionChanged }) {
   const preferred = fallback => {
     try { return localStorage.getItem(preference) === 'split' ? 'split' : 'unified'; }
@@ -86,12 +95,12 @@ export function createDiffView({ viewport, modeButton, focusButton, region, sele
   let frame = null, marker = null;
   const updateButtons = () => {
     if (modeButton) {
-      setText(modeButton, 'Side by side');
+      labelControl(modeButton, 'Side by side');
       modeButton.setAttribute('aria-pressed', String(mode === 'split'));
       modeButton.disabled = !patch || patch.binary;
     }
     if (focusButton) {
-      setText(focusButton, frame ? 'Exit full width' : 'Full width');
+      labelControl(focusButton, frame ? 'Exit full width' : 'Full width');
       focusButton.setAttribute('aria-expanded', String(Boolean(frame)));
       focusButton.disabled = !patch;
     }
