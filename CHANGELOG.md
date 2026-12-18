@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+- Restore recent repositories, branch scope, selection, and layout on reopen.
+- Compare branches, load older commits, and switch between unified and side-by-side diffs.
+- Stage or unstage files, hunks, or lines; keep commit drafts per worktree and open conflicted text in an editor.
+- Fetch, fast-forward pull, push, and preview cleanup of merged local branches whose upstreams are gone.
+- Compact history and faster rendering for wide commit graphs.
+
 
 - Compact history and optional sidebar/inspector; add performance checks for large history and many branches.
 - Select a graph branch or view all local branches, with optional cached origin refs.

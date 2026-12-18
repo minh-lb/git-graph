@@ -11,19 +11,36 @@ cleanup() {
 trap cleanup EXIT
 "$app" >"$work/app.log" 2>&1 &
 pid=$!
-if ! window=$(timeout 25s xdotool search --sync --onlyvisible --name '^Git Graph$' | head -n 1); then
+fail() {
+  printf '%s\n' "$1" >&2
   cat "$work/app.log" >&2
   exit 1
-fi
-kill -0 "$pid"
-# Opening the modal also checks that the embedded modules load and can
-# invoke the native Tauri command, not merely that a blank window exists.
-xdotool windowfocus --sync "$window"
+}
+# GTK may replace a window between search and focus.
+deadline=$((SECONDS + 25))
+focused=false
+while (( SECONDS < deadline )); do
+  kill -0 "$pid" 2>/dev/null || fail "Git Graph exited before startup."
+  windows=$(xdotool search --onlyvisible --name '^Git Graph$' 2>/dev/null) || windows=
+  while IFS= read -r window; do
+    if [[ -n "$window" ]] && xdotool windowfocus "$window" 2>/dev/null; then
+      focused=true
+      break 2
+    fi
+  done <<< "$windows"
+  sleep 0.25
+done
+[[ "$focused" == true ]] || fail "Could not focus the Git Graph window."
+# A visible native picker proves the packaged webview can invoke the dialog.
 sleep 2
 xdotool key --clearmodifiers ctrl+o
-if ! timeout 15s xdotool search --sync --onlyvisible --name '^Open a Git repository$' >/dev/null; then
-  cat "$work/app.log" >&2
-  exit 1
-fi
-xdotool key --clearmodifiers Escape
-echo "Desktop window and native folder picker opened successfully."
+deadline=$((SECONDS + 15))
+while (( SECONDS < deadline )); do
+  kill -0 "$pid" 2>/dev/null || fail "Git Graph exited before opening the picker."
+  if xdotool search --onlyvisible --name '^Open a Git repository$' >/dev/null 2>&1; then
+    echo "Desktop window and native folder picker opened successfully."
+    exit 0
+  fi
+  sleep 0.25
+done
+fail "The native folder picker did not appear."
