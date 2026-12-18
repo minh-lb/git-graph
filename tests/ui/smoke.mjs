@@ -198,12 +198,18 @@ try {
           files: [{ status: 'M', path: 'src/export.rs' }, { status: 'R100', old: 'docs/export.md', path: 'docs/csv-export.md' }],
         };
       }
-      if (command === 'file_patch') return {
-        binary: false, truncated: false,
-        text: payload.index === 0
-          ? '@@ -1,3 +1,4 @@\n fn write_csv() {\n-    write_rows(records);\n+    write_header(["date", "message"]);\n+    write_rows(records);\n }'
-          : 'rename from docs/export.md\nrename to docs/csv-export.md',
-      };
+      if (command === 'file_patch') {
+        if (window.deferNextPatch) {
+          window.deferNextPatch = false;
+          await new Promise(resolve => { window.finishDeferredPatch = resolve; });
+        }
+        return {
+          binary: false, truncated: false,
+          text: payload.index === 0
+            ? '@@ -1,3 +1,4 @@\n fn write_csv() {\n-    write_rows(records);\n+    write_header(["date", "message"]);\n+    write_rows(records);\n }'
+            : 'rename from docs/export.md\nrename to docs/csv-export.md',
+        };
+      }
       throw new Error('unknown command ' + command);
     } } };
   }, { capture });
@@ -223,10 +229,24 @@ try {
   assert.equal(await page.locator('img[src="x"]').count(), 0);
   assert.equal(await page.locator('#history tr.commit').count(), capture ? 20 : 6);
   assert.equal(await page.locator('#history tr.connector').count(), 2);
-  await page.getByText('Merge feature/csv-export', { exact: true }).first().click();
+  assert.equal(await page.locator('#inspector, #toggle-inspector, #resize-inspector').count(), 0);
+  assert.equal(await page.locator('#details').isVisible(), false);
+  const mergeRow = page.locator('tr.commit').filter({ hasText: 'Merge feature/csv-export' });
+  await mergeRow.click();
+  assert.equal(await mergeRow.getAttribute('aria-expanded'), 'true');
+  await page.locator('tr.commit.selected + tr #details').waitFor();
+  assert.ok(await page.locator('tr.commit.selected + tr .inline-graph line').count() > 0);
+  await mergeRow.press('Enter');
+  assert.equal(await page.locator('#details').isVisible(), false);
+  await mergeRow.press('Space');
   await page.getByText(/CSV export is now available/).waitFor();
   await page.getByRole('button', { name: 'M src/export.rs' }).click();
-  await page.locator('#patch .add').filter({ hasText: 'write_header' }).waitFor();
+  const commitModal = page.getByRole('dialog', { name: 'File diff: src/export.rs' });
+  await commitModal.locator('#patch .add').filter({ hasText: 'write_header' }).waitFor();
+  await page.keyboard.press('Escape');
+  await commitModal.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'M src/export.rs');
+  assert.equal(await mergeRow.getAttribute('aria-expanded'), 'true');
   await page.waitForTimeout(460);
   assert.match(await page.locator('#subject').textContent(), /^Merge feature/);
   await page.getByRole('searchbox', { name: 'Search loaded commits' }).fill('csv');
@@ -253,9 +273,7 @@ try {
   await page.locator('#patch .add').filter({ hasText: 'write_header' }).waitFor();
   assert.deepEqual(errors, []);
   if (!capture) {
-    const diff = page.getByRole('region', { name: 'File diff' });
-    const mode = diff.getByRole('button', { name: 'Side by side' });
-    const focus = diff.getByRole('button', { name: 'Full width', exact: true });
+    const mode = commitModal.getByRole('button', { name: 'Side by side' });
     const pathBeforeMode = await page.locator('#file-name').textContent();
     const selectedLines = await page.evaluate(async () => {
       const { createDiffView } = await import('/diff.mjs');
@@ -281,19 +299,28 @@ try {
     assert.equal(await mode.locator('svg').count(), 1);
     assert.ok(await page.locator('#patch .diff-pair').count() > 0);
     assert.equal(await page.locator('#file-name').textContent(), pathBeforeMode);
-    await focus.click();
-    const modal = page.getByRole('dialog', { name: 'Full-width file diff' });
-    await modal.waitFor();
-    assert.equal(await modal.locator('#file-name').textContent(), pathBeforeMode);
+    await commitModal.getByRole('button', { name: 'Close' }).click();
+    await commitModal.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'R100 docs/export.md → docs/csv-export.md' }).click();
+    const renameModal = page.getByRole('dialog', { name: 'File diff: docs/export.md → docs/csv-export.md' });
+    await renameModal.getByText('rename to docs/csv-export.md').waitFor();
+    assert.equal(await renameModal.getByRole('button', { name: 'Side by side' }).getAttribute('aria-pressed'), 'true');
     await page.keyboard.press('Escape');
-    await modal.waitFor({ state: 'hidden' });
-    assert.equal(await page.evaluate(() => document.activeElement.id), 'diff-focus');
-    assert.equal(await mode.getAttribute('aria-pressed'), 'true');
+    await page.getByRole('button', { name: 'M src/export.rs' }).click();
+    await commitModal.locator('#patch .add').filter({ hasText: 'write_header' }).waitFor();
     await mode.click();
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { window.deferNextPatch = true; });
+    await page.getByRole('button', { name: 'R100 docs/export.md → docs/csv-export.md' }).click();
+    await renameModal.getByText('Loading diff…').waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'M src/export.rs' }).click();
+    await commitModal.locator('#patch .add').filter({ hasText: 'write_header' }).waitFor();
+    await page.evaluate(() => window.finishDeferredPatch());
+    assert.equal(await commitModal.getByText('rename to docs/csv-export.md').isVisible(), false);
+    await page.keyboard.press('Escape');
     const branchButton = page.getByRole('button', { name: 'Toggle branches', exact: true });
-    const detailButton = page.getByRole('button', { name: 'Toggle commit inspector', exact: true });
     const leftHandle = page.getByRole('separator', { name: 'Resize branches' });
-    const rightHandle = page.getByRole('separator', { name: 'Resize details' });
     const width = id => page.locator(id).evaluate(node => Math.round(node.getBoundingClientRect().width));
     const drag = async (handle, delta) => {
       await handle.waitFor();
@@ -307,13 +334,8 @@ try {
       await page.mouse.up();
     };
     const leftOriginal = await width('#refs-panel');
-    const rightOriginal = await width('#inspector');
     await drag(leftHandle, 68);
-    await drag(rightHandle, -86);
     assert.equal(await width('#refs-panel'), leftOriginal + 68);
-    assert.equal(await width('#inspector'), rightOriginal + 86);
-    await rightHandle.press('ArrowLeft');
-    assert.equal(await width('#inspector'), rightOriginal + 102);
     await leftHandle.press('Home');
     assert.equal(await width('#refs-panel'), 122);
     await leftHandle.press('End');
@@ -321,29 +343,29 @@ try {
     await leftHandle.dblclick();
     assert.equal(await width('#refs-panel'), leftOriginal);
     await drag(leftHandle, 68);
-    const savedPanelWidths = [await width('#refs-panel'), await width('#inspector')];
+    const savedLeftWidth = await width('#refs-panel');
     const before = await page.locator('#history-scroll').evaluate(node => node.clientWidth);
     const rowHeight = await page.locator('#history tr.commit').first().evaluate(node => node.getBoundingClientRect().height);
     assert.ok(rowHeight <= 26, 'commit row height: ' + rowHeight);
     await page.getByRole('button', { name: 'Close branches', exact: true }).click();
-    await page.getByRole('button', { name: 'Close details', exact: true }).click();
-    assert.equal(await page.evaluate(() => document.activeElement.id), 'toggle-inspector');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'toggle-refs');
     assert.equal(await branchButton.getAttribute('aria-pressed'), 'false');
-    assert.equal(await detailButton.getAttribute('aria-pressed'), 'false');
     assert.equal(await page.locator('#refs-panel').isVisible(), false);
-    assert.equal(await page.locator('#inspector').isVisible(), false);
     assert.equal(await leftHandle.isVisible(), false);
-    assert.equal(await rightHandle.isVisible(), false);
-    assert.ok(await page.locator('#history-scroll').evaluate(node => node.clientWidth) > before + 350);
+    assert.ok(await page.locator('#history-scroll').evaluate(node => node.clientWidth) > before + 120);
     await branchButton.click();
-    await detailButton.click();
     assert.equal(await page.locator('#refs-panel').isVisible(), true);
-    assert.equal(await page.locator('#inspector').isVisible(), true);
-    assert.deepEqual([await width('#refs-panel'), await width('#inspector')], savedPanelWidths);
-    assert.match(await page.locator('#patch').textContent(), /write_header/);
+    assert.equal(await width('#refs-panel'), savedLeftWidth);
+    await page.getByRole('button', { name: 'Close details', exact: true }).click();
+    assert.equal(await mergeRow.getAttribute('aria-expanded'), 'false');
+    await mergeRow.click();
     await page.setViewportSize({ width: 780, height: 520 });
     await page.waitForFunction(() => document.body.scrollWidth <= innerWidth);
     assert.ok(await width('.history') >= 225, 'commit history remains usable in a narrow window');
+    await page.getByRole('button', { name: 'M src/export.rs' }).click();
+    const diffBounds = await commitModal.boundingBox();
+    assert.ok(diffBounds && diffBounds.x >= 0 && diffBounds.x + diffBounds.width <= 780);
+    await page.keyboard.press('Escape');
     const openBounds = await page.getByRole('button', { name: 'Open repository…' }).boundingBox();
     assert.ok(openBounds && openBounds.x >= 0 && openBounds.x + openBounds.width <= 780);
     const scopeBounds = await page.locator('#branch-scope').boundingBox();
@@ -412,6 +434,7 @@ try {
     await page.getByRole('button', { name: 'M src/export.rs' }).click();
     await page.locator('#patch .add').filter({ hasText: 'write_header' }).waitFor();
 
+    await page.keyboard.press('Escape');
     const theme = page.getByRole('switch', { name: 'Light mode' });
     assert.equal(await theme.getAttribute('aria-checked', { timeout: 3000 }), 'false');
     const darkBackground = await page.locator('html').evaluate(node => getComputedStyle(node).backgroundColor);
@@ -421,7 +444,9 @@ try {
     await page.waitForFunction(() => document.documentElement.dataset.nativeTheme === 'light');
     assert.notEqual(await page.locator('html').evaluate(node => getComputedStyle(node).backgroundColor), darkBackground);
     assert.equal(await page.locator('#history tr.commit').count(), capture ? 20 : 6);
-    assert.match(await page.locator('#patch').textContent(), /write_header/);
+    await page.getByRole('button', { name: 'M src/export.rs' }).click();
+    await commitModal.locator('#patch .add').filter({ hasText: 'write_header' }).waitFor();
+    await page.keyboard.press('Escape');
     await page.evaluate(() => { window.failNextHistory = true; });
     await page.keyboard.press('Alt+b');
     const branchSearch = page.locator('#scope-query');
@@ -455,7 +480,7 @@ try {
     assert.equal(await page.locator('#subject').textContent(), selectedSubject);
     assert.equal(await group('tag').evaluate(node => node.open), false);
     await group('tag').locator('summary').click();
-    assert.deepEqual([await width('#refs-panel'), await width('#inspector')], savedPanelWidths);
+    assert.equal(await width('#refs-panel'), savedLeftWidth);
     assert.equal(await theme.getAttribute('aria-checked'), 'true');
     await page.waitForFunction(() => document.documentElement.dataset.nativeTheme === 'light');
     assert.equal(await page.locator('html').evaluate(node => getComputedStyle(node).colorScheme), 'light');
@@ -640,6 +665,8 @@ try {
   }
   if (capture) {
     const output = process.env.GIT_GRAPH_CAPTURE_DIR || 'test-results';
+    await page.screenshot({ path: join(output, 'desktop-diff.png') });
+    await page.keyboard.press('Escape');
     await page.screenshot({ path: join(output, 'desktop-preview.png') });
   }
   console.log('Desktop UI smoke passed: open/cancel/error, lanes, merge detail, patch, stale response, search, dates, branch, tag, reload, compact layout, theme, cached origin, branch management, and persistent repository-scoped commit drafts.');

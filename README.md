@@ -48,9 +48,10 @@ Drag the divider beside **Branches** or **Details** to resize that panel. Double
 
 1. **Open Repository…** takes a local Git folder. Reopen or pin it under **Recent Repositories**; the app restores the previous graph view where the references still exist.
 2. Use **Graph branch** and its search to browse a branch. **All branches** is the default, and **Include origin** adds the remote-tracking refs already on disk. Nothing fetches automatically. **Load older commits** extends the view when more history is available.
-3. **Working Changes** lists staged, unstaged, untracked, and conflicted files. Inspect the diff, then stage or unstage a file, hunk or selected lines. Line selection is limited to supported text patches; binary, new/deleted or special files use whole-file actions where safe. Resolve conflicts with Git or your editor.
-4. **Commit staged changes** commits the reviewed index only. It does not stage other edits or push, and normal commit hooks are respected. Refresh Working Changes if another tool modifies the repository.
-5. **Compare** shows commits unique to either branch and file changes from the merge base. Committed, working, and comparison diffs support **Unified**, **Side by side**, and **Full width**.
+3. Click a commit to expand its details and changed files directly below the row. Click a file to open its diff in a dialog. Use **Side by side** to switch from the unified view, and **Esc** to return to the graph.
+4. **Working Changes** lists staged, unstaged, untracked, and conflicted files. Inspect the diff, then stage or unstage a file, hunk or selected lines. Line selection is limited to supported text patches; binary, new/deleted or special files use whole-file actions where safe. Resolve conflicts with Git or your editor.
+5. **Commit staged changes** commits the reviewed index only. It does not stage other edits or push, and normal commit hooks are respected. Refresh Working Changes if another tool modifies the repository.
+6. **Compare** shows commits unique to either branch and file changes from the merge base. Working and comparison diffs also support **Unified**, **Side by side**, and **Full width**.
 
 ### Sync and branch management
 
@@ -62,7 +63,7 @@ After fetching, **Preview cleanup** selects candidates merged into the chosen ba
 
 ## Screenshot
 
-![Git Graph compact desktop layout with commit history and a file diff](docs/demo/desktop-preview.webp)
+![Git Graph showing commit details and changed files expanded below the selected row](docs/demo/desktop-preview.webp)
 
 ## Development
 

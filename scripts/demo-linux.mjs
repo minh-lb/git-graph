@@ -442,6 +442,22 @@ try {
   await click('#language');
   await click('#language-menu button[data-language="en"]');
   assert.equal(await content('#scope'), originalScope);
+  await chapter('12  ·  Mở chi tiết ngay dưới commit và xem diff theo tệp');
+  await click('#working-close');
+  const companionRow = await evaluate(`return [...document.querySelectorAll('#history > tr')].findIndex(row =>
+    row.querySelector('.commit-subject')?.textContent === 'Add companion notes from origin') + 1`);
+  assert.ok(companionRow > 0);
+  await click('#history > tr.commit:nth-child(' + companionRow + ')');
+  await contains('#history tr.commit.selected + tr #details', 'from-origin.md');
+  await click('#files button[title="from-origin.md"]');
+  await contains('#diff-dialog[open] #patch', 'Changes pushed by a colleague');
+  await click('#diff-mode');
+  await contains('#diff-dialog[open] #patch', 'Changes pushed by a colleague');
+  x('key', '--clearmodifiers', 'Escape');
+  await until('commit diff dialog closes', async () => !await visible('#diff-dialog[open]'));
+  assert.equal(await evaluate('return document.activeElement.title'), 'from-origin.md');
+  await click('#close-details');
+  assert.equal(await visible('#history #details'), false);
   await chapter('Hoàn tất  ·  Dữ liệu demo và origin đều là repository thử nghiệm');
 } catch (error) {
   if (session) {

@@ -26,6 +26,7 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
   const stageLines = $('working-stage-lines');
   const commitButton = $('working-commit');
   const refresh = $('working-refresh');
+  const closeButton = $('working-close');
   const discard = $('working-discard');
   const confirmDiscard = $('working-discard-confirmation');
   const keep = $('working-draft-keep');
@@ -107,7 +108,7 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
     discard.disabled = pending || !commitBox.value;
     keep.disabled = discardNow.disabled = pending;
     if (pending || !commitBox.value) confirmDiscard.hidden = true;
-    refresh.disabled = pending;
+    refresh.disabled = closeButton.disabled = pending;
     for (const button of $('working-files').querySelectorAll('button')) button.disabled = pending;
   }
 
@@ -177,6 +178,7 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
       reveal();
       panel.hidden = false;
       launcher.setAttribute('aria-pressed', 'true');
+      panel.focus({ preventScroll: true });
     }
     const run = ++epoch;
     const previous = entry;
@@ -266,7 +268,23 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
       controls();
     }
   });
+  function close() {
+    if (!active || pending) return;
+    active = false;
+    ++epoch;
+    generation = view = entry = patch = undefined;
+    chosen = [];
+    diff.clear();
+    panel.hidden = true;
+    launcher.setAttribute('aria-pressed', 'false');
+  }
+  function dismiss() {
+    if (pending) return;
+    close();
+    launcher.focus();
+  }
   launcher.addEventListener('click', () => void open());
+  closeButton.addEventListener('click', dismiss);
   refresh.addEventListener('click', () => void open());
   stageFile.addEventListener('click', () => void write('stage'));
   stageLines.addEventListener('click', () => void write('stage', true));
@@ -298,16 +316,7 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
   controls();
 
   return {
-    close() {
-      if (!active) return;
-      active = false;
-      ++epoch;
-      generation = view = entry = patch = undefined;
-      chosen = [];
-      diff.clear();
-      panel.hidden = true;
-      launcher.setAttribute('aria-pressed', 'false');
-    },
+    close,
     get pending() { return pending; },
   };
 }

@@ -1,15 +1,14 @@
 import { t, setText, setAttr, rawText } from './i18n.mjs';
-import { matches, nextMatch, graphStrokes } from './model.mjs';
+import { matches, nextMatch, graphStrokes, graphParts } from './model.mjs';
 import { installWorkingChanges } from './working.mjs';
 import { installCompare } from './compare.mjs';
 import { installSync } from './sync.mjs';
 import { createDiffView } from './diff.mjs';
 
 const $ = id => document.getElementById(id);
-const commitDiff = createDiffView({
-  viewport: $('patch'), modeButton: $('diff-mode'),
-  focusButton: $('diff-focus'), region: $('diff-region'),
-});
+const detailRow = $('commit-detail-row');
+const patchDialog = $('diff-dialog');
+const commitDiff = createDiffView({ viewport: $('patch'), modeButton: $('diff-mode') });
 const invoke = (command, args) => {
   const bridge = window.__TAURI__?.core;
   if (!bridge) return Promise.reject(new Error(t('Open Git Graph as a desktop app to access a repository.')));
@@ -29,6 +28,7 @@ const svg = (tag, attributes) => {
 const errorText = error => typeof error === 'string' ? error : error?.message ?? t('Unexpected error');
 let snapshot, busy = false, selected = -1, detailTicket = 0, patchTicket = 0;
 let rows = [], hits = [], labels = new Map();
+let expanded = false;
 let refreshNeeded = false;
 let retry = null;
 let saveTimer;
@@ -51,7 +51,7 @@ function setBusy(value) {
   busy = value;
   for (const btn of [$('open'), $('start'), ...$('refs').querySelectorAll('button'), ...$('recent-list').querySelectorAll('button')]) btn.disabled = value;
   $('reload').disabled = value || !snapshot;
-  $('toggle-refs').disabled = $('toggle-inspector').disabled = !snapshot;
+  $('toggle-refs').disabled = !snapshot;
   $('branch-scope').disabled = $('include-origin').disabled = $('scope-find').disabled = $('scope-query').disabled = value || !snapshot;
   $('manage-branches').disabled = value || !snapshot || refreshNeeded;
   $('working-open').disabled = $('compare-open').disabled = $('sync-open').disabled = $('load-older').disabled = value || !snapshot;
@@ -73,7 +73,7 @@ function persistWorkspace() {
     localStorage.setItem('git-graph.workspace.' + snapshot.repo_id, JSON.stringify({
       kind: selection.kind, branch: ref?.name, refKind: ref?.kind, includeOrigin: view.include_origin,
       commit: view.commits[selected]?.id, top: scroll.scrollTop, left: scroll.scrollLeft,
-      hideRefs: $('refs-panel').hidden, hideInspector: $('inspector').hidden, panelWidths, theme: document.documentElement.dataset.theme,
+      hideRefs: $('refs-panel').hidden, expanded, panelWidths, theme: document.documentElement.dataset.theme,
       collapsedRefGroups: [...collapsedRefGroups],
     }));
   } catch { /* Browsing does not require storage. */ }
@@ -82,7 +82,6 @@ function persistWorkspace() {
 const workspace = $('workspace');
 const panelConfigs = [
   { key: 'refs', panel: 'refs-panel', toolbar: 'toggle-refs', min: 122, limit: .28, direction: 1 },
-  { key: 'inspector', panel: 'inspector', toolbar: 'toggle-inspector', min: 220, limit: .42, direction: -1 },
 ];
 const panelWidths = {};
 
@@ -110,9 +109,7 @@ function applyPanels(prefs) {
     }
   }
   setPanelHidden('refs', prefs?.hideRefs === true);
-  setPanelHidden('inspector', prefs?.hideInspector === true);
   setPanelWidth('refs', prefs?.panelWidths?.refs);
-  setPanelWidth('inspector', prefs?.panelWidths?.inspector);
 }
 
 async function restoreScope(prefs) {
@@ -237,7 +234,7 @@ async function switchView(request, { preserve = false, newRepo = false } = {}) {
         message = await restoreScope(prefs);
         applyPanels(prefs);
         if (prefs?.theme === 'dark' || prefs?.theme === 'light') applyTheme(prefs.theme);
-        render(prefs?.commit);
+        render(prefs?.commit, prefs?.expanded === true);
         const scroll = $('history-scroll');
         scroll.scrollTop = Number.isFinite(prefs?.top) ? prefs.top : 0;
         scroll.scrollLeft = Number.isFinite(prefs?.left) ? prefs.left : 0;
@@ -357,7 +354,7 @@ $('scope-query').addEventListener('keydown', event => {
   }
 });
 document.addEventListener('keydown', event => {
-  if (snapshot && !busy && event.altKey && event.code === 'KeyB' && !$('branch-dialog').open) {
+  if (snapshot && !busy && event.altKey && event.code === 'KeyB' && !document.querySelector('dialog[open]')) {
     event.preventDefault();
     setScopeSearch(true);
   }
@@ -465,22 +462,25 @@ function displayGraph() {
       tr.append(message, author, el('td', commit.date, 'date'), el('td', commit.id.slice(0, 8), 'code'));
       tr.className = 'commit';
       tr.tabIndex = -1;
-      tr.addEventListener('click', () => pick(index, true));
+      tr.setAttribute('aria-expanded', 'false');
+      tr.addEventListener('click', () => toggleCommit(index));
       tr.addEventListener('keydown', event => {
         if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' '].includes(event.key)) return;
         event.preventDefault();
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? view.commits.length - 1
           : index + (event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0);
-        if (view.commits[next]) pick(next, true);
+        if (event.key === 'Enter' || event.key === ' ') toggleCommit(index);
+        else if (view.commits[next]) pick(next, true, true, expanded);
       });
       rows[index] = tr;
     }
     body.append(tr);
   }
+  $('detail-parking').append(detailRow);
   $('history').replaceChildren(body);
 }
 
-function render(previousId) {
+function render(previousId, keepExpanded = expanded) {
   const { view, selection } = snapshot;
   $('empty').hidden = true;
   $('workspace').hidden = false;
@@ -514,7 +514,7 @@ function render(previousId) {
   updateSearch();
   const index = view.commits.findIndex(commit => commit.id === previousId);
   if (index < 0) $('history-scroll').scrollTop = 0;
-  pick(index < 0 ? 0 : index, false, index >= 0);
+  pick(index < 0 ? 0 : index, false, index >= 0, index >= 0 && keepExpanded);
 }
 
 function updateSearch() {
@@ -556,34 +556,84 @@ function seek(reverse) {
   if (next !== undefined) pick(next, false, true);
 }
 
-function pick(index, focus, scroll = focus) {
+function toggleCommit(index) {
+  if (!busy) pick(index, true, true, selected !== index || !expanded);
+}
+
+function closePatch() {
+  ++patchTicket;
+  if (patchDialog.open) patchDialog.close();
+  commitDiff.clear();
+}
+
+$('diff-close').addEventListener('click', closePatch);
+patchDialog.addEventListener('cancel', event => { event.preventDefault(); closePatch(); });
+
+function collapseDetails(focus = false) {
+  ++detailTicket;
+  closePatch();
+  $('detail-parking').append(detailRow);
+  const row = rows[selected];
+  row?.setAttribute('aria-expanded', 'false');
+  row?.removeAttribute('aria-controls');
+  if (focus) row?.focus({ preventScroll: true });
+  expanded = false;
+}
+
+$('close-details').addEventListener('click', () => {
+  collapseDetails(true);
+  persistWorkspace();
+});
+$('history').addEventListener('keydown', event => {
+  if (event.key === 'Escape' && expanded) {
+    event.preventDefault();
+    collapseDetails(true);
+    persistWorkspace();
+  }
+});
+
+function pick(index, focus, scroll = focus, expand = true) {
   if (working.pending) return;
   working.close();
-  $('commit-heading').hidden = false;
   const commit = snapshot.view.commits[index];
-  ++detailTicket;
-  ++patchTicket;
+  collapseDetails();
   if (rows[selected]) {
     rows[selected].classList.remove('selected');
     rows[selected].removeAttribute('aria-selected');
     rows[selected].tabIndex = -1;
   }
   selected = commit ? index : -1;
-  $('details').hidden = !commit;
-  $('no-selection').hidden = Boolean(commit);
-  commitDiff.clear();
-  $('diff-region').hidden = $('message').hidden = $('base').hidden = true;
-  $('files').replaceChildren();
-  $('file-count').textContent = '';
-  $('inspector').scrollTop = 0;
   showMatchCount();
   if (!commit) return;
   const row = rows[index];
   row.classList.add('selected');
   row.setAttribute('aria-selected', 'true');
   row.tabIndex = 0;
-  if (scroll) row.scrollIntoView({ block: 'nearest' });
+  if (expand) showDetails(row, commit);
+  if (scroll) {
+    const spaceBelow = $('history-scroll').getBoundingClientRect().bottom - row.getBoundingClientRect().bottom;
+    row.scrollIntoView({ block: expand && spaceBelow < 110 ? 'start' : 'nearest', inline: 'nearest' });
+  }
   if (focus) row.focus({ preventScroll: true });
+  if (!busy) persistWorkspace();
+}
+
+function showDetails(row, commit) {
+  const graph = snapshot.view.rows.find(item => item.commit === selected);
+  const tracks = svg('svg', { width: Math.max(snapshot.view.lanes * 16, 37), 'aria-hidden': 'true' });
+  graph.cells.forEach((mask, lane) => {
+    if (!graphParts(mask).down) return;
+    const x = lane * 16 + 8;
+    tracks.append(svg('line', { class: 'edge lane-' + lane % 6, x1: x, x2: x, y2: '100%' }));
+  });
+  detailRow.firstElementChild.replaceChildren(tracks);
+  row.after(detailRow);
+  expanded = true;
+  row.setAttribute('aria-expanded', 'true');
+  row.setAttribute('aria-controls', 'details');
+  $('message').hidden = $('base').hidden = true;
+  $('files').replaceChildren();
+  $('file-count').textContent = '';
   $('hash').textContent = commit.id;
   $('hash').title = commit.id;
   setAttr($('copy'), 'title', 'Copy commit hash');
@@ -598,7 +648,6 @@ function pick(index, focus, scroll = focus) {
   });
   setText($('detail-status'), 'Loading commit…');
   void loadDetail(commit.id, detailTicket);
-  if (!busy) persistWorkspace();
 }
 
 async function loadDetail(id, ticket) {
@@ -617,6 +666,8 @@ async function loadDetail(id, ticket) {
       const listItem = el('li');
       const button = el('button');
       const display = file.old ? file.old + ' → ' + file.path : file.path;
+      button.type = 'button';
+      button.setAttribute('aria-haspopup', 'dialog');
       button.title = display;
       button.setAttribute("aria-label", file.status + " " + display);
       button.append(el('span', file.status[0], 'status-code'), document.createTextNode(display));
@@ -629,13 +680,13 @@ async function loadDetail(id, ticket) {
   }
 }
 
-async function openPatch(id, index, display, button) {
+async function openPatch(id, index, display, opener) {
+  if (busy || patchDialog.open) return;
   const ticket = ++patchTicket;
-  for (const file of $('files').querySelectorAll('button')) file.dataset.active = String(file === button);
   $('file-name').textContent = display;
-  commitDiff.message(t('Loading diff…'));
-  $('diff-region').hidden = false;
-  $('diff-region').scrollIntoView({ block: 'nearest' });
+  commitDiff.localizedMessage('Loading diff…');
+  opener.focus({ preventScroll: true });
+  patchDialog.showModal();
   try {
     const patch = await invoke('file_patch', { revision: snapshot.revision, id, index });
     if (ticket !== patchTicket) return;
@@ -825,12 +876,7 @@ const working = installWorkingChanges({
   invoke,
   draftKey: () => snapshot?.draft_key,
   revision: () => snapshot?.revision,
-  reveal() {
-    if ($('inspector').hidden) $('toggle-inspector').click();
-    ++detailTicket;
-    ++patchTicket;
-    $('no-selection').hidden = $('details').hidden = $('commit-heading').hidden = true;
-  },
+  reveal: collapseDetails,
   setAppBusy: setBusy,
   refreshHistory: async (id, clearFailed) => {
     const refreshed = await load({ kind: 'reload' }, false);
@@ -856,7 +902,7 @@ const open = () => switchView(() => invoke('open_repository'), { newRepo: true }
 const nativeEvents = window.__TAURI__?.event;
 if (nativeEvents?.listen) {
   void nativeEvents.listen('repository-dropped', () => {
-    if (busy) { feedback('Finish the current Git action, then drop the folder again.'); return; }
+    if (busy || document.querySelector('dialog[open]')) { feedback('Finish the current Git action, then drop the folder again.'); return; }
     void switchView(() => invoke('open_dropped_repository'), { newRepo: true });
   }).catch(error => console.warn('Folder drop unavailable:', error));
 }
