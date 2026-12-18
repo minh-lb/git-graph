@@ -587,10 +587,30 @@ try {
 
     const rawSubject = await page.locator('#history .commit-subject').first().textContent();
     const language = page.locator('#language');
-    await language.selectOption('vi');
+    const menu = page.getByRole('menu');
+    const english = page.getByRole('menuitemradio', { name: 'English' });
+    const vietnamese = page.getByRole('menuitemradio', { name: 'Tiếng Việt' });
+    assert.equal((await language.textContent()).trim(), '', 'toolbar shows only a flag');
+    await language.focus();
+    await language.press('ArrowDown');
+    assert.equal(await english.getAttribute('aria-checked'), 'true');
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'hidden' });
+    assert.equal(await language.evaluate(node => document.activeElement === node), true);
+    await language.click();
+    await page.keyboard.press('Tab');
+    await menu.waitFor({ state: 'hidden' });
+    await language.click();
+    await page.locator('.branding').click();
+    await menu.waitFor({ state: 'hidden' });
+    await language.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await vietnamese.evaluate(node => document.activeElement === node), true);
+    await page.keyboard.press('Enter');
+    await menu.waitFor({ state: 'hidden' });
     assert.equal(await page.locator('html').getAttribute('lang'), 'vi');
     assert.equal(await page.locator('#footer-repo').textContent(), '/demo/git-graph-demo');
-    await page.getByRole('combobox', { name: 'Ngôn ngữ' }).waitFor();
+    await page.getByRole('button', { name: 'Ngôn ngữ: Tiếng Việt' }).waitFor();
     await page.getByRole('button', { name: 'Mở repo…' }).waitFor();
     await page.getByText('Nhánh cục bộ', { exact: true }).waitFor();
     await page.getByText('Tất cả nhánh', { exact: true }).first().waitFor();
@@ -601,11 +621,20 @@ try {
     await page.waitForFunction(() => document.body.scrollWidth <= innerWidth);
     const languageBounds = await language.boundingBox();
     assert.ok(languageBounds && languageBounds.x + languageBounds.width <= 780);
+    await language.click();
+    const menuBounds = await menu.boundingBox();
+    assert.ok(menuBounds && menuBounds.x >= 0 && menuBounds.x + menuBounds.width <= 780);
+    assert.ok(Math.abs(menuBounds.x + menuBounds.width - (languageBounds.x + languageBounds.width)) <= 1);
+    if (process.env.GIT_GRAPH_LANGUAGE_SCREENSHOT) {
+      await page.screenshot({ path: process.env.GIT_GRAPH_LANGUAGE_SCREENSHOT });
+    }
+    await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.reload();
     await page.getByRole('heading', { name: 'Xem lịch sử Git' }).waitFor();
-    assert.equal(await language.inputValue(), 'vi');
-    await language.selectOption('en');
+    await language.click();
+    assert.equal(await vietnamese.getAttribute('aria-checked'), 'true');
+    await english.click();
     await page.getByRole('heading', { name: 'Explore your Git history' }).waitFor();
     assert.deepEqual(errors, []);
   }

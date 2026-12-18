@@ -432,13 +432,15 @@ try {
   assert.equal(git('status', '--porcelain=v1'), '');
   await chapter('11  ·  Đổi ngôn ngữ và thu gọn nhóm nhánh');
   const originalScope = await content('#scope');
-  await choose('#language', 'Tiếng Việt');
+  await click('#language');
+  await click('#language-menu button[data-language="vi"]');
   assert.equal(await evaluate('return document.documentElement.lang'), 'vi');
   assert.equal(await evaluate('return document.querySelector("#open").getAttribute("aria-label")'), 'Mở repo…');
   await contains('details[data-kind="branch"] summary', 'Nhánh cục bộ');
   await click('details[data-kind="branch"] summary');
   assert.equal(await evaluate(`return document.querySelector('details[data-kind="branch"]').open`), false);
-  await choose('#language', 'English');
+  await click('#language');
+  await click('#language-menu button[data-language="en"]');
   assert.equal(await content('#scope'), originalScope);
   await chapter('Hoàn tất  ·  Dữ liệu demo và origin đều là repository thử nghiệm');
 } catch (error) {

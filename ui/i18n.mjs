@@ -49,8 +49,6 @@ export function setLanguage(value) {
   language = chooseLanguage(value);
   if (typeof document === 'undefined') return;
   document.documentElement.lang = language;
-  const selector = document.getElementById('language');
-  if (selector) selector.value = language;
   for (const attribute of ['', ...attrs]) {
     const marker = 'data-i18n' + (attribute ? '-' + attribute : '');
     for (const element of document.querySelectorAll('[' + marker + ']')) {
@@ -59,14 +57,70 @@ export function setLanguage(value) {
       else if (element.textContent !== translated) element.textContent = translated;
     }
   }
+  const trigger = document.getElementById('language');
+  if (trigger) {
+    const name = t('Language: {name}', { name: language === 'vi' ? 'Tiếng Việt' : 'English' });
+    trigger.setAttribute('aria-label', name);
+    trigger.title = name;
+  }
+  for (const item of document.querySelectorAll('#language-menu [data-language]')) {
+    item.setAttribute('aria-checked', String(item.dataset.language === language));
+  }
 }
 
 if (typeof document !== 'undefined') {
   let saved;
   try { saved = localStorage.getItem(key); } catch { /* Settings are optional. */ }
   setLanguage(chooseLanguage(saved, navigator.languages));
-  document.getElementById('language')?.addEventListener('change', event => {
-    setLanguage(event.target.value);
-    try { localStorage.setItem(key, language); } catch { /* This session still uses the selected language. */ }
-  });
+  const trigger = document.getElementById('language');
+  const menu = document.getElementById('language-menu');
+  if (trigger && menu) {
+    const items = [...menu.querySelectorAll('[data-language]')];
+    const picker = trigger.parentElement;
+    const close = (focus = false) => {
+      menu.hidden = true;
+      trigger.setAttribute('aria-expanded', 'false');
+      if (focus) trigger.focus();
+    };
+    const open = (item = items.find(option => option.dataset.language === language)) => {
+      menu.hidden = false;
+      trigger.setAttribute('aria-expanded', 'true');
+      item?.focus();
+    };
+    trigger.addEventListener('click', () => menu.hidden ? open() : close(true));
+    trigger.addEventListener('keydown', event => {
+      if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+      event.preventDefault();
+      open(event.key === 'ArrowDown' ? items[0] : items.at(-1));
+    });
+    menu.addEventListener('keydown', event => {
+      const index = items.indexOf(document.activeElement);
+      switch (event.key) {
+        case 'Escape': event.preventDefault(); close(true); break;
+        case 'Tab': setTimeout(() => close(), 0); break;
+        case 'Home': event.preventDefault(); items[0]?.focus(); break;
+        case 'End': event.preventDefault(); items.at(-1)?.focus(); break;
+        case 'ArrowUp':
+        case 'ArrowDown': {
+          event.preventDefault();
+          const delta = event.key === 'ArrowUp' ? -1 : 1;
+          items[(index + delta + items.length) % items.length]?.focus();
+          break;
+        }
+      }
+    });
+    for (const item of items) {
+      item.addEventListener('click', () => {
+        setLanguage(item.dataset.language);
+        try { localStorage.setItem(key, language); } catch { /* This session still uses the selected language. */ }
+        close(true);
+      });
+    }
+    document.addEventListener('pointerdown', event => {
+      if (!menu.hidden && !picker.contains(event.target)) close();
+    });
+    picker.addEventListener('focusout', event => {
+      if (!menu.hidden && event.relatedTarget && !picker.contains(event.relatedTarget)) close();
+    });
+  }
 }

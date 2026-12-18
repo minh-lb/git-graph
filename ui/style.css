@@ -90,7 +90,16 @@ footer span:last-child { white-space: nowrap; }
 .control-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 #working-open, #retry-load { align-self: flex-start; margin: 2px 10px 4px; }
 #load-older.control-icon { display: grid; }
-#language { max-width: 98px; }
+.language-picker { position: relative; flex: none; }
+#language { display: inline-grid; place-items: center; min-height: 28px; min-width: 30px; padding: 3px 4px; }
+.language-flag { display: block; width: 20px; height: 13px; border-radius: 2px; outline: 1px solid var(--border); }
+#language .flag-vi, :root[lang="vi"] #language .flag-en { display: none; }
+:root[lang="vi"] #language .flag-vi { display: block; }
+#language-menu { position: absolute; z-index: 6; inset-block-start: calc(100% + 4px); inset-inline-end: 0; min-width: 138px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); box-shadow: 0 5px 14px #0005; }
+#language-menu button { display: flex; align-items: center; width: 100%; gap: 8px; white-space: nowrap; border-color: transparent; background: transparent; }
+#language-menu button:hover, #language-menu button:focus-visible { background: var(--raised); }
+.language-check { margin-inline-start: auto; visibility: hidden; color: var(--mint); }
+#language-menu button[aria-checked="true"] .language-check { visibility: visible; }
 .ref-section h2 { padding: 8px 6px 3px; color: var(--muted); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
 .ref-section button, .scope-button { width: 100%; text-align: left; display: block; background: none; border-color: transparent; overflow: hidden; text-overflow: ellipsis; }
 .ref-section button::before { content: '⌘'; margin-right: 7px; color: #b0a4ff; }

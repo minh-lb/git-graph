@@ -106,5 +106,5 @@ export default {
   "Create branch": "Tạo nhánh",
   "No repository open": "Chưa mở repo",
   "Local history": "Lịch sử cục bộ",
-  "Language": "Ngôn ngữ"
+  "Language: {name}": "Ngôn ngữ: {name}"
 };
