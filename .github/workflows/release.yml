@@ -70,6 +70,14 @@ jobs:
     uses: ./.github/workflows/package.yml
     with:
       release_artifacts: true
+      notarize_macos: ${{ github.ref_type == 'tag' && vars.MACOS_NOTARIZATION == 'true' }}
+    secrets:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
 
   publish:
     needs: [version, package]
@@ -81,6 +89,7 @@ jobs:
     env:
       TAG: ${{ needs.version.outputs.tag }}
       TARGET_COMMIT: ${{ needs.version.outputs.commit }}
+      MACOS_NOTARIZED: ${{ github.ref_type == 'tag' && vars.MACOS_NOTARIZATION == 'true' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -140,8 +149,12 @@ jobs:
             cat > "$notes" <<'NOTES'
           Desktop installers for Ubuntu and macOS (Intel and Apple Silicon). Choose the file for your operating system and CPU. Install Git 2.43 or newer first.
 
-          **macOS preview:** The DMGs are ad-hoc signed, not signed with an Apple Developer ID or notarized. Gatekeeper may block the downloaded app.
           NOTES
+            if [[ "$MACOS_NOTARIZED" == "true" ]]; then
+              printf '\n**macOS:** The installers are signed with Developer ID and notarized.\n' >> "$notes"
+            else
+              printf '\n**macOS preview:** The DMGs are ad-hoc signed and not notarized. Gatekeeper may block the app.\n' >> "$notes"
+            fi
           fi
           tag_args=(--target "$TARGET_COMMIT")
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
