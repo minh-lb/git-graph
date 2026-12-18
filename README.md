@@ -44,6 +44,8 @@ For download verification, use [SHA256SUMS.txt](https://github.com/minh-lb/git-g
 
 ## Use
 
+Drag the divider beside **Branches** or **Details** to resize that panel. Double-click a divider to reset it, or focus it and use the arrow keys. Close either panel with its **×** button and reopen it from the toolbar. Git Graph remembers the width and visibility per repository. Use the moon/sun switch to toggle Dark/Light.
+
 1. **Open Repository…** takes a local Git folder. Reopen or pin it under **Recent Repositories**; the app restores the previous graph view where the references still exist.
 2. Use **Graph branch** and its search to browse a branch. **All branches** is the default, and **Include origin** adds the remote-tracking refs already on disk. Nothing fetches automatically. **Load older commits** extends the view when more history is available.
 3. **Working Changes** lists staged, unstaged, untracked, and conflicted files. Inspect the diff, then stage or unstage a file, hunk or selected lines. Line selection is limited to supported text patches; binary, new/deleted or special files use whole-file actions where safe. Resolve conflicts with Git or your editor.

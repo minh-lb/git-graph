@@ -16,9 +16,10 @@
       <button type="button" id="sync-open" disabled>Sync</button>
       <button type="button" id="compare-open" disabled>Compare</button>
       <button type="button" id="manage-branches" disabled>Manage branches</button>
-      <select id="theme" aria-label="Color theme" title="Color theme">
-      <option value="dark">Dark</option><option value="light">Light</option>
-    </select><button type="button" id="reload" disabled>↻ Reload</button><button type="button" id="open" class="primary">Open repository…</button></div>
+      <button type="button" id="theme" role="switch" aria-label="Light mode" aria-checked="false" title="Switch to light mode">
+        <svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 14.1A9 9 0 0 1 9.9 3.2a9 9 0 1 0 10.9 10.9Z"/></svg>
+        <svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg>
+      </button><button type="button" id="reload" disabled>↻ Reload</button><button type="button" id="open" class="primary">Open repository…</button></div>
   </header>
   <main id="empty">
     <img src="mark.svg" width="66" height="66" alt="">
@@ -33,9 +34,10 @@
   </main>
   <main id="workspace" hidden>
     <aside id="refs-panel" class="sidebar" aria-label="Repository and references">
-      <header><h1 id="repo"></h1><p id="head"></p></header>
+      <header class="panel-heading"><div><h1 id="repo"></h1><p id="head"></p></div><button type="button" class="close-panel" data-close-panel="refs" aria-label="Close branches" title="Close branches">×</button></header>
       <nav id="refs" aria-label="Branches and tags"></nav>
     </aside>
+    <div id="resize-refs" class="panel-resizer" role="separator" tabindex="0" aria-label="Resize branches" aria-orientation="vertical" aria-controls="refs-panel" title="Drag or use arrow keys to resize; double-click to reset"></div>
     <section class="history" aria-label="Commit history">
       <header class="history-head">
         <h2 id="scope">All branches</h2>
@@ -74,10 +76,11 @@
         <button type="button" id="load-older" hidden>Load older commits</button>
       </div>
     </section>
+    <div id="resize-inspector" class="panel-resizer" role="separator" tabindex="0" aria-label="Resize details" aria-orientation="vertical" aria-controls="inspector" title="Drag or use arrow keys to resize; double-click to reset"></div>
     <aside id="inspector" class="inspector" aria-label="Commit inspector">
-      <header id="commit-heading"><h2>Commit details</h2></header>
+      <header id="commit-heading" class="panel-heading"><h2>Commit details</h2><button type="button" class="close-panel" data-close-panel="inspector" aria-label="Close details" title="Close details">×</button></header>
       <section id="working-panel" aria-label="Working Changes" hidden>
-        <header><h2>Working Changes</h2><button type="button" id="working-refresh">Refresh</button></header>
+        <header><h2>Working Changes</h2><button type="button" id="working-refresh">Refresh</button><button type="button" class="close-panel" data-close-panel="inspector" aria-label="Close details" title="Close details">×</button></header>
         <p id="working-status" role="status"></p>
         <p id="working-conflict-guide" hidden></p>
         <div id="working-files"></div>

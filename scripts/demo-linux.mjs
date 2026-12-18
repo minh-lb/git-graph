@@ -220,7 +220,7 @@ try {
   await type('#query', '');
 
   await chapter('03  ·  Đổi giao diện và so sánh hai nhánh');
-  await choose('#theme', 'Light');
+  if (await evaluate('return document.querySelector("#theme").getAttribute("aria-checked")') === 'false') await click('#theme');
   assert.equal(await evaluate('return document.documentElement.dataset.theme'), 'light');
   await click('#compare-open');
   await choose('#compare-base', 'main');
