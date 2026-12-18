@@ -78,8 +78,13 @@
         <button id="clear" title="Clear" data-i18n-title="Clear" class="control-icon" aria-label="Clear" data-i18n-aria-label="Clear"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7 7 0 1 1 2 5m-2 2v-4h4"/></svg></button>
       </div>
       <p class="notice" id="notice" role="status" hidden></p>
-      <button type="button" id="working-open" aria-controls="working-panel" aria-pressed="false" disabled title="Working Changes" data-i18n-title="Working Changes" class="control-icon" aria-label="Working Changes" data-i18n-aria-label="Working Changes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h8l5 5v13H5z M13 3v5h5 M8 12h7m-7 4h7"/></svg></button>
       <button id="retry-load" type="button" hidden title="Retry last load" data-i18n-title="Retry last load" class="control-icon" aria-label="Retry last load" data-i18n-aria-label="Retry last load"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5m5 0a8 8 0 1 0-2 5"/></svg></button>
+      <button type="button" id="working-open" aria-controls="working-panel" aria-expanded="false" disabled aria-label="Working Changes" data-i18n-aria-label="Working Changes">
+        <svg class="working-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h8l5 5v13H5z M13 3v5h5 M8 12h7m-7 4h7"/></svg>
+        <span data-i18n="Working Changes">Working Changes</span>
+        <code id="working-head"></code>
+      </button>
       <section tabindex="-1" id="working-panel" aria-label="Working Changes" data-i18n-aria-label="Working Changes" hidden>
         <header><h2 data-i18n="Working Changes">Working Changes</h2><button type="button" id="working-refresh" title="Refresh" data-i18n-title="Refresh" class="control-icon" aria-label="Refresh" data-i18n-aria-label="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5m5 0a8 8 0 1 0-2 5"/></svg></button><button type="button" class="close-panel" id="working-close" aria-label="Close details" data-i18n-aria-label="Close details" title="Close details" data-i18n-title="Close details">×</button></header>
         <p id="working-status" role="status"></p>

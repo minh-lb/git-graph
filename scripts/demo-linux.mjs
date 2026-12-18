@@ -275,7 +275,9 @@ try {
   await chapter('05  ·  Xem thay đổi, so sánh hai cột và mở rộng diff');
   writeFileSync(notes, [...base, '', 'First improvement', 'Second improvement'].join('\n') + '\n');
   writeFileSync(join(repo, 'checklist.md'), '# Release checklist\n\n- Verify the release notes\n');
+  assert.equal(await evaluate('return document.querySelector("#working-open").getAttribute("aria-expanded")'), 'false');
   await click('#working-open');
+  assert.equal(await evaluate('return document.querySelector("#working-open").getAttribute("aria-expanded")'), 'true');
   await click('#working-files button[title="notes.md"]');
   await contains('#working-diff', 'Second improvement');
   if (await evaluate('return document.querySelector("#working-diff").dataset.mode') === 'split') await click('#working-diff-mode');
@@ -412,7 +414,7 @@ try {
     });
   };
   assert.deepEqual(editorWindows(), []);
-  await click('#working-open');
+  await click('#working-refresh');
   await contains('#working-conflict-guide', '1 unresolved conflict');
   assert.equal(await messageValue(), '', 'discarded draft stays cleared');
   await click('#working-files button[title="' + conflictName + '"]');

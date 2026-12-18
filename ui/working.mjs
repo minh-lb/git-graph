@@ -177,8 +177,8 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
       confirmDiscard.hidden = true;
       reveal();
       panel.hidden = false;
-      launcher.setAttribute('aria-pressed', 'true');
-      panel.focus({ preventScroll: true });
+      launcher.setAttribute('aria-expanded', 'true');
+      launcher.focus({ preventScroll: true });
     }
     const run = ++epoch;
     const previous = entry;
@@ -276,14 +276,21 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
     chosen = [];
     diff.clear();
     panel.hidden = true;
-    launcher.setAttribute('aria-pressed', 'false');
+    launcher.setAttribute('aria-expanded', 'false');
   }
   function dismiss() {
     if (pending) return;
     close();
     launcher.focus();
   }
-  launcher.addEventListener('click', () => void open());
+  launcher.addEventListener('click', () => active ? dismiss() : void open());
+  for (const region of [launcher, panel]) {
+    region.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !active || pending || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      dismiss();
+    });
+  }
   closeButton.addEventListener('click', dismiss);
   refresh.addEventListener('click', () => void open());
   stageFile.addEventListener('click', () => void write('stage'));
