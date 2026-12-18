@@ -335,6 +335,68 @@ try {
   await click('#recent-list .recent-open');
   await contains('#repo', 'git-graph-demo');
   await contains('#history', 'Add companion notes from origin');
+  await chapter('10  ·  Mở file xung đột trong trình soạn thảo và kiểm tra lại');
+  const conflictName = 'git-graph-native-conflict.txt';
+  const conflictPath = join(repo, conflictName);
+  writeFileSync(conflictPath, 'Common base\n');
+  git('add', '--', conflictName);
+  commit(git, 'Add conflict fixture');
+  git('checkout', '-qb', 'demo-conflict');
+  writeFileSync(conflictPath, 'Version from feature branch\n');
+  git('add', '--', conflictName);
+  commit(git, 'Edit the feature version');
+  git('checkout', '-q', 'main');
+  writeFileSync(conflictPath, 'Version from main branch\n');
+  git('add', '--', conflictName);
+  commit(git, 'Edit the main version');
+  const merge = spawnSync('git', ['-C', repo, 'merge', '--no-edit', 'demo-conflict'], { encoding: 'utf8' });
+  assert.equal(merge.status, 1, merge.stderr);
+  const unmerged = git('ls-files', '--unmerged', '--', conflictName);
+  const original = readFileSync(conflictPath);
+  const originalHead = git('rev-parse', 'HEAD');
+  const originalStatus = git('status', '--porcelain=v1');
+  assert.equal(unmerged.split('\n').length, 3);
+  assert.match(originalStatus, /^UU git-graph-native-conflict[.]txt$/m);
+  assert.match(original.toString(), /<<<<<<< HEAD/);
+
+  const editorWindows = () => {
+    const search = spawnSync('xdotool', ['search', '--onlyvisible', '--name', 'git-graph-native-conflict[.]txt'], { encoding: 'utf8' });
+    return (search.stdout ?? '').trim().split(/\s+/).filter(Boolean).filter(id => {
+      const props = spawnSync('xprop', ['-id', id, 'WM_CLASS'], { encoding: 'utf8' });
+      return props.status === 0 && /gnome-text-editor|gedit|kate|mousepad/i.test(props.stdout);
+    });
+  };
+  assert.deepEqual(editorWindows(), []);
+  await click('#working-open');
+  await contains('#working-conflict-guide', '1 unresolved conflict');
+  await click('#working-files button[title="' + conflictName + '"]');
+  assert.equal(await enabled('#working-stage-file'), false);
+  assert.equal(await enabled('#working-commit'), false);
+  await click('#working-conflict-editor');
+  await contains('#working-status', 'Editor requested');
+  await until('actual external text editor window for the selected conflict', () => editorWindows().length > 0);
+  for (const id of editorWindows()) {
+    console.log('Verified external editor: ' + run('xprop', ['-id', id, 'WM_CLASS']).trim());
+  }
+  await sleep(1200);
+  assert.deepEqual(readFileSync(conflictPath), original);
+  assert.equal(git('ls-files', '--unmerged', '--', conflictName), unmerged);
+  assert.equal(git('status', '--porcelain=v1'), originalStatus);
+  assert.equal(git('rev-parse', 'HEAD'), originalHead);
+  const graphWindow = x('search', '--onlyvisible', '--name', '^Git Graph$').trim().split('\n')[0];
+  x('windowraise', graphWindow);
+  x('windowfocus', '--sync', graphWindow);
+  writeFileSync(conflictPath, 'Resolution chosen by the user\n');
+  git('add', '--', conflictName);
+  await click('#working-refresh');
+  await contains('#working-conflict-guide', 'Git merge is in progress');
+  assert.equal(await enabled('#working-commit'), false);
+  commit(git, 'Finish disposable merge outside Git Graph');
+
+  await click('#working-refresh');
+  await contains('#working-files', 'No uncommitted changes.');
+  assert.equal(await visible('#working-conflict-guide'), false);
+  assert.equal(git('status', '--porcelain=v1'), '');
   await chapter('Hoàn tất  ·  Dữ liệu demo và origin đều là repository thử nghiệm');
 } catch (error) {
   if (session) {

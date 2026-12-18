@@ -55,7 +55,7 @@ export function installWorkingChanges({ invoke, revision, reveal, setAppBusy, re
     guide.hidden = !count && !view?.operation;
     guide.textContent = count
       ? count + (count === 1 ? ' unresolved conflict. ' : ' unresolved conflicts. ')
-        + 'Open the file in a text editor, resolve and save it, then stage the resolution using Git. Refresh here to verify.'
+        + 'Open the file in a text editor, resolve and save it, then stage the resolution using Git. Refresh here to verify. For deleted or non-text files, use Git or another tool.'
       : view?.operation ? 'Git ' + view.operation + ' is in progress. Finish or abort it outside Git Graph, then refresh.' : '';
     const actionable = entry && patch && entry.side !== 'conflict';
     const word = entry?.side === 'staged' ? 'Unstage' : 'Stage';

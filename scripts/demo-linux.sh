@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Capture a Linux desktop walkthrough with an isolated Git fixture and app profile.
 # Dependencies: Git >=2.43, Node >=20, Xvfb/xauth, xdotool, WebKitWebDriver,
-# tauri-driver, ffmpeg (x11grab/libx264/drawtext), DejaVu Sans.
+# tauri-driver, xprop, Mousepad (or another supported text editor),
+# ffmpeg (x11grab/libx264/drawtext), DejaVu Sans.
 # Run: scripts/demo-linux.sh /path/to/git-graph-desktop /path/to/private-demo.mp4
 set -euo pipefail
 app=$(realpath -e -- "${1:?pass the packaged Git Graph executable}")
 output=$(realpath -m -- "${2:?pass the destination MP4 path}")
 [[ -x "$app" && "$output" == *.mp4 && ! -e "$output" ]]
-for tool in git node xvfb-run xauth xdotool WebKitWebDriver tauri-driver ffmpeg; do
+for tool in git node xvfb-run xauth xdotool xprop WebKitWebDriver tauri-driver ffmpeg; do
   command -v "$tool" >/dev/null || { echo "Missing dependency: $tool" >&2; exit 1; }
 done
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
