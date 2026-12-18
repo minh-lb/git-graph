@@ -373,12 +373,17 @@ try {
     assert.ok(scopeBounds && historyBounds && scopeBounds.x + scopeBounds.width <= historyBounds.x + historyBounds.width);
     await page.setViewportSize({ width: 1280, height: 800 });
     const branch = page.getByRole('combobox', { name: 'Graph branch' });
-    const origin = page.getByRole('checkbox', { name: 'Include origin' });
+    const origin = page.getByRole('switch', { name: 'Include origin' });
     assert.equal(await branch.inputValue(), '');
     assert.equal(await origin.isChecked(), false);
     assert.equal(await branch.locator('option', { hasText: 'origin/main' }).count(), 0);
-    await origin.check();
+    await origin.focus();
+    await origin.press('Space');
     await page.getByText('Origin-only update', { exact: true }).first().waitFor();
+    assert.equal(await origin.isChecked(), true);
+    if (process.env.GIT_GRAPH_ORIGIN_SCREENSHOT) {
+      await page.locator('.history-head').screenshot({ path: process.env.GIT_GRAPH_ORIGIN_SCREENSHOT });
+    }
     await branch.selectOption({ label: 'origin/main' });
     await page.locator('#scope').filter({ hasText: 'origin/main' }).waitFor();
     const group = kind => page.locator('details.ref-section[data-kind="' + kind + '"]');
@@ -391,8 +396,9 @@ try {
       await section.locator('summary').press('Enter');
       assert.equal(await section.evaluate(node => node.open), true);
     }
-    await origin.uncheck();
+    await page.locator('.origin-switch > span').last().click();
     await page.locator('#scope').filter({ hasText: 'All branches' }).waitFor();
+    assert.equal(await origin.isChecked(), false);
     assert.equal(await branch.inputValue(), '');
     assert.equal(await page.locator('#history tr.commit').count(), 6);
     await branch.selectOption({ label: 'feature/csv-export' });

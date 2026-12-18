@@ -107,8 +107,25 @@ footer span:last-child { white-space: nowrap; }
 #scope { font-size: 14px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .scope-controls { display: flex; align-items: center; min-width: 0; gap: 8px; white-space: nowrap; }
 .scope-controls select { min-width: 74px; max-width: 135px; padding: 3px 4px; }
-.scope-controls label { display: flex; align-items: center; gap: 3px; font-size: 11px; }
-.scope-controls input[type='checkbox'], .branch-confirm input { accent-color: var(--mint); margin: 0; }
+.origin-switch {
+  display: inline-flex; position: relative; align-items: center; gap: 6px; min-height: 28px;
+  padding: 3px 8px 3px 4px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--raised); font-size: 11px; cursor: pointer;
+}
+.origin-switch-track {
+  display: inline-flex; align-items: center; width: 26px; height: 14px; padding: 2px;
+  border: 1px solid var(--muted); border-radius: 999px; background: var(--panel);
+}
+.origin-switch-track::before {
+  content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--muted);
+}
+#include-origin { position: absolute; inset: 0 auto 0 4px; width: 26px; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+#include-origin:checked + .origin-switch-track { justify-content: flex-end; border-color: var(--mint); background: var(--mint); }
+#include-origin:checked + .origin-switch-track::before { background: var(--page); }
+.origin-switch:has(:focus-visible) { outline: 2px solid var(--mint); outline-offset: 2px; }
+.origin-switch:hover:not(:has(:disabled)) { border-color: var(--muted); }
+.origin-switch:has(:disabled) { opacity: .45; cursor: default; }
+.branch-confirm input { accent-color: var(--mint); margin: 0; }
 .history-count { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .tools, .filters { display: flex; align-items: center; gap: 6px; padding: 0 10px 6px; }
 .search { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 7px; padding: 0 7px; flex: 1; min-width: 90px; }
