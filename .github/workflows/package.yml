@@ -142,7 +142,7 @@ jobs:
           executable="$mount/Git Graph.app/Contents/MacOS/git-graph-desktop"
           file "$executable"
           if [[ "$(uname -m)" == arm64 ]]; then
-            lipo -verify_arch arm64 "$executable"
+            lipo "$executable" -verify_arch arm64
           fi
           if [[ "$RELEASE_ARTIFACTS" == "true" || "$MACOS_NOTARIZE" == "true" ]]; then
             app="$mount/Git Graph.app"
