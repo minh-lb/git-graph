@@ -16,30 +16,26 @@ fail() {
   cat "$work/app.log" >&2
   exit 1
 }
-# GTK may replace a window between search and focus.
+# A visible picker (not just a process) proves the packaged webview can
+# invoke the native dialog. Xvfb/GTK can move focus between an initial window
+# and the ready webview, so retry focus + shortcut until the picker appears.
 deadline=$((SECONDS + 25))
-focused=false
+next_open=0
 while (( SECONDS < deadline )); do
-  kill -0 "$pid" 2>/dev/null || fail "Git Graph exited before startup."
-  windows=$(xdotool search --onlyvisible --name '^Git Graph$' 2>/dev/null) || windows=
-  while IFS= read -r window; do
-    if [[ -n "$window" ]] && xdotool windowfocus "$window" 2>/dev/null; then
-      focused=true
-      break 2
-    fi
-  done <<< "$windows"
-  sleep 0.25
-done
-[[ "$focused" == true ]] || fail "Could not focus the Git Graph window."
-# A visible native picker proves the packaged webview can invoke the dialog.
-sleep 2
-xdotool key --clearmodifiers ctrl+o
-deadline=$((SECONDS + 15))
-while (( SECONDS < deadline )); do
-  kill -0 "$pid" 2>/dev/null || fail "Git Graph exited before opening the picker."
+  kill -0 "$pid" 2>/dev/null || fail "Git Graph exited before opening its picker."
   if xdotool search --onlyvisible --name '^Open a Git repository$' >/dev/null 2>&1; then
     echo "Desktop window and native folder picker opened successfully."
     exit 0
+  fi
+  if (( SECONDS >= next_open )); then
+    windows=$(xdotool search --onlyvisible --name '^Git Graph$' 2>/dev/null) || windows=
+    while IFS= read -r window; do
+      if [[ -n "$window" ]] && xdotool windowfocus "$window" 2>/dev/null; then
+        xdotool key --clearmodifiers --delay 100 ctrl+o 2>/dev/null || true
+        next_open=$((SECONDS + 3))
+        break
+      fi
+    done <<< "$windows"
   fi
   sleep 0.25
 done
