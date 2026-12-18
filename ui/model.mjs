@@ -26,12 +26,21 @@ export function graphParts(flags) {
 export function graphStrokes(cells, height) {
   const edges = new Map(), dots = [];
   const middle = height / 2;
+  const radius = Math.min(4, middle);
   const push = (style, segment) => edges.set(style, (edges.get(style) ?? '') + segment);
   cells.forEach((mask, lane) => {
     if (!mask) return;
     const { up, down, left, right, dot, end, crossing } = graphParts(mask);
     const x = lane * 16 + 8;
     const style = 'lane-' + lane % 6;
+    // Only a two-way turn can move off-center without breaking a branch
+    // junction, disconnecting a marker, or filling an unrelated crossing.
+    if (!crossing && !dot && !end && up !== down && left !== right) {
+      const dx = left ? -1 : 1;
+      const dy = up ? -1 : 1;
+      push(style, `M${x} ${up ? 0 : height}V${middle + dy * radius}Q${x} ${middle} ${x + dx * radius} ${middle}H${x + dx * 8}`);
+      return;
+    }
     if (left || right) {
       const segment = crossing
         ? `M${x - 8} ${middle}H${x - 3}M${x + 3} ${middle}H${x + 8}`

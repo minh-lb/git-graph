@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 
-const assets = { '/': 'text/html', '/style.css': 'text/css', '/mark.svg': 'image/svg+xml', '/app.mjs': 'text/javascript', '/model.mjs': 'text/javascript', '/diff.mjs': 'text/javascript', '/working.mjs': 'text/javascript', '/compare.mjs': 'text/javascript', '/sync.mjs': 'text/javascript' };
+const assets = { '/': 'text/html', '/style.css': 'text/css', '/mark.svg': 'image/svg+xml', '/app.mjs': 'text/javascript', '/model.mjs': 'text/javascript', '/diff.mjs': 'text/javascript', '/working.mjs': 'text/javascript', '/compare.mjs': 'text/javascript', '/sync.mjs': 'text/javascript', '/i18n.mjs': 'text/javascript', '/vi-static.mjs': 'text/javascript', '/vi-app.mjs': 'text/javascript', '/vi-working.mjs': 'text/javascript', '/vi-sync.mjs': 'text/javascript' };
 const base = new URL('../../ui/', import.meta.url);
 const server = createServer(async (request, response) => {
   if (!Object.hasOwn(assets, request.url)) {
@@ -358,6 +358,16 @@ try {
     await page.getByText('Origin-only update', { exact: true }).first().waitFor();
     await branch.selectOption({ label: 'origin/main' });
     await page.locator('#scope').filter({ hasText: 'origin/main' }).waitFor();
+    const group = kind => page.locator('details.ref-section[data-kind="' + kind + '"]');
+    for (const kind of ['branch', 'remote', 'tag']) {
+      const section = group(kind);
+      await section.locator('summary').click();
+      assert.equal(await section.evaluate(node => node.open), false);
+      assert.equal(await section.locator('button').first().isVisible(), false);
+      assert.match(await page.locator('#scope').textContent(), /origin\/main/);
+      await section.locator('summary').press('Enter');
+      assert.equal(await section.evaluate(node => node.open), true);
+    }
     await origin.uncheck();
     await page.locator('#scope').filter({ hasText: 'All branches' }).waitFor();
     assert.equal(await branch.inputValue(), '');
@@ -422,6 +432,8 @@ try {
     await page.waitForFunction(() => document.getElementById('scope').textContent.includes('feature/csv-export'));
     await page.locator('#history tr.commit').last().click();
     const selectedSubject = await page.locator('#subject').textContent();
+    await group('tag').locator('summary').click();
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('git-graph.workspace.1')).collapsedRefGroups.includes('tag'));
 
     await page.reload();
     assert.equal(await theme.getAttribute('aria-checked'), 'true');
@@ -440,6 +452,8 @@ try {
     await page.getByRole('heading', { name: 'git-graph-demo' }).waitFor();
     await page.waitForFunction(() => document.getElementById('scope').textContent.includes('feature/csv-export'));
     assert.equal(await page.locator('#subject').textContent(), selectedSubject);
+    assert.equal(await group('tag').evaluate(node => node.open), false);
+    await group('tag').locator('summary').click();
     assert.deepEqual([await width('#refs-panel'), await width('#inspector')], savedPanelWidths);
     assert.equal(await theme.getAttribute('aria-checked'), 'true');
     await page.waitForFunction(() => document.documentElement.dataset.nativeTheme === 'light');
@@ -482,7 +496,7 @@ try {
     const compare = page.getByRole('dialog', { name: 'Compare branches' });
     await compare.getByRole('button', { name: 'Compare branches', exact: true }).click();
     await compare.getByText('Only in compare branch').waitFor();
-    await compare.getByRole('button', { name: 'M · src/working.rs' }).click();
+    await compare.getByRole('button', { name: 'Modified file: src/working.rs' }).click();
     await compare.getByText('+selected update', { exact: true }).waitFor();
     await compare.getByRole('button', { name: 'Close' }).click();
 
@@ -570,6 +584,27 @@ try {
     await page.mouse.up();
     assert.equal(await width('#refs-panel'), leftOriginal, 'changing repos cancels an active drag');
 
+    const rawSubject = await page.locator('#history .commit-subject').first().textContent();
+    const language = page.locator('#language');
+    await language.selectOption('vi');
+    assert.equal(await page.locator('html').getAttribute('lang'), 'vi');
+    await page.getByRole('combobox', { name: 'Ngôn ngữ' }).waitFor();
+    await page.getByRole('button', { name: 'Mở repo…' }).waitFor();
+    await page.getByText('Nhánh cục bộ', { exact: true }).waitFor();
+    await page.getByText('Tất cả nhánh', { exact: true }).first().waitFor();
+    assert.equal(await page.locator('#history .commit-subject').first().textContent(), rawSubject);
+    assert.equal(await page.locator('#open svg').count(), 1);
+    assert.equal((await page.locator('#open').textContent()).trim(), '');
+    await page.setViewportSize({ width: 780, height: 520 });
+    await page.waitForFunction(() => document.body.scrollWidth <= innerWidth);
+    const languageBounds = await language.boundingBox();
+    assert.ok(languageBounds && languageBounds.x + languageBounds.width <= 780);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.reload();
+    await page.getByRole('heading', { name: 'Xem lịch sử Git' }).waitFor();
+    assert.equal(await language.inputValue(), 'vi');
+    await language.selectOption('en');
+    await page.getByRole('heading', { name: 'Explore your Git history' }).waitFor();
     assert.deepEqual(errors, []);
   }
   if (capture) {

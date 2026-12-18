@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Switch between English and Vietnamese without reopening the app.
+- Collapse local branches, origin branches, and tags independently; keep the graph selection unchanged.
+- Use compact toolbar icons with accessible labels, and round bends in graph paths without changing crossings.
+
 ## 0.3.0
 
 - Restore recent repositories, branch scope, selection, and layout on reopen.

@@ -1,6 +1,7 @@
 // Working-tree state is separate from history so inspecting it never creates
 // a fake commit node. Entry ids and line numbers are valid for one preview.
 import { createDiffView } from './diff.mjs';
+import { setText, rawText } from './i18n.mjs';
 
 const $ = id => document.getElementById(id);
 const groups = [
@@ -9,12 +10,13 @@ const groups = [
   ['untracked', 'Untracked'],
   ['conflict', 'Conflicts'],
 ];
-const label = (tag, text) => {
+const label = (tag, text, params) => {
   const node = document.createElement(tag);
-  node.textContent = text;
+  if (params) setText(node, text, params);
+  else rawText(node, text);
   return node;
 };
-const diagnostic = error => typeof error === 'string' ? error : (error?.message ?? 'Could not complete the Git action.');
+const diagnostic = error => typeof error === 'string' ? error : (error?.message ?? '');
 
 export function installWorkingChanges({ invoke, draftKey, revision, reveal, setAppBusy, refreshHistory }) {
   const panel = $('working-panel');
@@ -49,17 +51,20 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
       controls();
     },
   });
-  const notice = message => { $('working-status').textContent = message; };
+  const notice = (message, params) => setText($('working-status'), message, params);
+  const failure = error => diagnostic(error)
+    ? notice('Could not complete the Git action: {details}', { details: diagnostic(error) })
+    : notice('Could not complete the Git action.');
 
   function loadDraft(key) {
-    draftStatus.textContent = '';
+    rawText(draftStatus, '');
     if (!key) {
-      draftStatus.textContent = 'This checkout does not support saving drafts on this device.';
+      setText(draftStatus, 'This checkout does not support saving drafts on this device.');
       return '';
     }
     try { return (localStorage.getItem('git-graph.commit-draft.' + key) ?? '').slice(0, 65536); }
     catch {
-      draftStatus.textContent = 'The saved draft could not be read.';
+      setText(draftStatus, 'The saved draft could not be read.');
       return '';
     }
   }
@@ -84,14 +89,17 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
     const count = view?.entries.filter(file => file.side === 'conflict').length ?? 0;
     const guide = $('working-conflict-guide');
     guide.hidden = !count && !view?.operation;
-    guide.textContent = count
-      ? count + (count === 1 ? ' unresolved conflict. ' : ' unresolved conflicts. ')
-        + 'Open the file in a text editor, resolve and save it, then stage the resolution using Git. Refresh here to verify. For deleted or non-text files, use Git or another tool.'
-      : view?.operation ? 'Git ' + view.operation + ' is in progress. Finish or abort it outside Git Graph, then refresh.' : '';
+    if (count) setText(guide, count === 1
+      ? '{count} unresolved conflict. Open the file in a text editor, resolve and save it, then stage the resolution using Git. Refresh here to verify. For deleted or non-text files, use Git or another tool.'
+      : '{count} unresolved conflicts. Open the file in a text editor, resolve and save it, then stage the resolution using Git. Refresh here to verify. For deleted or non-text files, use Git or another tool.', { count });
+    else if (view?.operation) setText(guide, 'Git {operation} is in progress. Finish or abort it outside Git Graph, then refresh.', { operation: view.operation });
+    else rawText(guide, '');
     const actionable = entry && patch && entry.side !== 'conflict';
-    const word = entry?.side === 'staged' ? 'Unstage' : 'Stage';
-    stageFile.textContent = word + ' file';
-    stageLines.textContent = word + ' selected lines' + (chosen.length ? ' (' + chosen.length + ')' : '');
+    const unstage = entry?.side === 'staged';
+    setText(stageFile, unstage ? 'Unstage file' : 'Stage file');
+    setText(stageLines, chosen.length
+      ? (unstage ? 'Unstage selected lines ({count})' : 'Stage selected lines ({count})')
+      : (unstage ? 'Unstage selected lines' : 'Stage selected lines'), { count: chosen.length });
     stageFile.disabled = pending || !actionable;
     stageLines.disabled = pending || !actionable || !patch?.partial || chosen.length === 0;
     commitButton.disabled = pending || !view?.can_commit || !commitBox.value.trim();
@@ -117,7 +125,7 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
       const files = view.entries.filter(file => file.side === side);
       if (!files.length) continue;
       const section = document.createElement('section');
-      section.append(label('h3', title + ' · ' + files.length));
+      section.append(label('h3', title + ' · {count}', { count: files.length }));
       for (const file of files) {
         const button = label('button', file.status + '  ' + file.path);
         button.type = 'button';
@@ -127,7 +135,7 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
       }
       list.append(section);
     }
-    if (!view.entries.length) list.append(label('p', 'No uncommitted changes.'));
+    if (!view.entries.length) list.append(label('p', 'No uncommitted changes.', {}));
     if (previous) {
       const file = view.entries.find(candidate => candidate.path === previous.path && candidate.side === previous.side);
       if (file) void show(file);
@@ -141,9 +149,9 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
     entry = file;
     patch = undefined;
     chosen = [];
-    $('working-file').textContent = file.path;
+    rawText($('working-file'), file.path);
     $('working-preview').hidden = false;
-    diff.message('Loading diff…');
+    diff.localizedMessage('Loading diff…');
     controls();
     try {
       const result = await invoke('working_diff', { revision: rev, generation, entry: file.id });
@@ -151,7 +159,10 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
       patch = result;
       diff.show(result, { selectable: result.partial && file.side !== 'conflict' });
     } catch (error) {
-      if (active && run === epoch) diff.message(diagnostic(error));
+      if (active && run === epoch) {
+        const details = diagnostic(error);
+        diff.localizedMessage(details ? 'Could not load the diff: {details}' : 'Could not load the diff.', { details });
+      }
     }
     controls();
   }
@@ -181,7 +192,7 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
       notice('');
       render(next, previous);
     } catch (error) {
-      if (active && run === epoch) notice(diagnostic(error));
+      if (active && run === epoch) failure(error);
     }
   }
 
@@ -220,12 +231,17 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
         chosen = [];
       }
       notice(result.refresh_error
-        ? 'Git action completed. Refresh to see the result. ' + result.refresh_error
-        : commit ? 'Committed ' + commit.slice(0, 8) + '.' : 'Index updated.');
+        ? 'Git action completed. Refresh to see the result. {details}'
+        : commit ? 'Committed {commit}.' : 'Index updated.',
+      { details: result.refresh_error, commit: commit?.slice(0, 8) });
     } catch (error) {
       generation = view = entry = patch = undefined;
       chosen = [];
-      if (active && run === epoch) notice(diagnostic(error) + ' Refresh Working Changes before trying again.');
+      if (active && run === epoch) {
+        const details = diagnostic(error);
+        notice(details ? 'Could not complete the Git action: {details} Refresh Working Changes before trying again.'
+          : 'Could not complete the Git action. Refresh Working Changes before trying again.', { details });
+      }
     } finally {
       pending = false;
       setAppBusy(false);
@@ -243,7 +259,7 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
       await invoke('open_conflict_editor', { revision: revision(), generation, entry: entry.id });
       notice('Editor requested. Save your changes, then refresh after staging the resolution.');
     } catch (error) {
-      notice(diagnostic(error));
+      failure(error);
     } finally {
       pending = false;
       setAppBusy(false);
@@ -255,8 +271,8 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
   stageFile.addEventListener('click', () => void write('stage'));
   stageLines.addEventListener('click', () => void write('stage', true));
   commitBox.addEventListener('input', () => {
-    draftStatus.textContent = saveDraft(draftKey(), commitBox.value)
-      ? '' : commitBox.value ? cannotSave : 'The saved draft could not be removed.';
+    if (saveDraft(draftKey(), commitBox.value)) rawText(draftStatus, '');
+    else setText(draftStatus, commitBox.value ? cannotSave : 'The saved draft could not be removed.');
     controls();
   });
   discard.addEventListener('click', () => {
@@ -269,10 +285,10 @@ export function installWorkingChanges({ invoke, draftKey, revision, reveal, setA
   });
   discardNow.addEventListener('click', () => {
     if (!saveDraft(draftKey(), '')) {
-      draftStatus.textContent = 'The saved draft could not be removed.';
+      setText(draftStatus, 'The saved draft could not be removed.');
       return;
     }
-    draftStatus.textContent = '';
+    rawText(draftStatus, '');
     commitBox.value = '';
     confirmDiscard.hidden = true;
     controls();
