@@ -325,7 +325,14 @@ try {
   assert.equal(git('branch', '--list', 'retired-docs'), '');
   await click('#sync-close');
 
-  await chapter('09  ·  Mở lại app: repo gần đây và giao diện được lưu');
+  await chapter('09  ·  Mở lại app: repo, giao diện và bản nháp commit được lưu');
+  const draft = 'Document next release highlights';
+  const messageValue = () => evaluate('return document.querySelector("#working-message").value');
+  const beforeDraft = git('rev-parse', 'HEAD');
+  const stagedBeforeDraft = git('diff', '--cached', '--name-status');
+  await click('#working-open');
+  await type('#working-message', draft);
+  assert.equal(await messageValue(), draft);
   await stop();
   await start();
   await contains('#recent-list', 'git-graph-demo');
@@ -335,6 +342,18 @@ try {
   await click('#recent-list .recent-open');
   await contains('#repo', 'git-graph-demo');
   await contains('#history', 'Add companion notes from origin');
+  await click('#working-open');
+  assert.equal(await messageValue(), draft, 'commit draft survives a full native app restart');
+  await click('#working-discard');
+  await click('#working-draft-keep');
+  assert.equal(await messageValue(), draft, 'cancel keeps the commit draft');
+  await click('#working-discard');
+  await click('#working-draft-discard');
+  assert.equal(await messageValue(), '', 'confirmed discard clears the commit draft');
+  assert.equal(git('rev-parse', 'HEAD'), beforeDraft);
+  assert.equal(git('diff', '--cached', '--name-status'), stagedBeforeDraft);
+  await click('#history tr:first-child');
+  await until('commit inspector closes Working Changes', async () => !(await visible('#working-panel')));
   await chapter('10  ·  Mở file xung đột trong trình soạn thảo và kiểm tra lại');
   const conflictName = 'git-graph-native-conflict.txt';
   const conflictPath = join(repo, conflictName);
@@ -369,6 +388,7 @@ try {
   assert.deepEqual(editorWindows(), []);
   await click('#working-open');
   await contains('#working-conflict-guide', '1 unresolved conflict');
+  assert.equal(await messageValue(), '', 'discarded draft stays cleared');
   await click('#working-files button[title="' + conflictName + '"]');
   assert.equal(await enabled('#working-stage-file'), false);
   assert.equal(await enabled('#working-commit'), false);

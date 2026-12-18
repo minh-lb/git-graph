@@ -682,6 +682,7 @@ $('theme').addEventListener('change', event => {
 
 const working = installWorkingChanges({
   invoke,
+  draftKey: () => snapshot?.draft_key,
   revision: () => snapshot?.revision,
   reveal() {
     if ($('inspector').hidden) $('toggle-inspector').click();
@@ -690,11 +691,12 @@ const working = installWorkingChanges({
     $('no-selection').hidden = $('details').hidden = $('commit-heading').hidden = true;
   },
   setAppBusy: setBusy,
-  refreshHistory: async id => {
+  refreshHistory: async (id, clearFailed) => {
     const refreshed = await load({ kind: 'reload' }, false);
     const index = snapshot?.view.commits.findIndex(commit => commit.id === id) ?? -1;
     if (index >= 0) pick(index, false, true);
-    feedback('Committed ' + id.slice(0, 8) + (refreshed ? '.' : '. History could not refresh.'));
+    feedback('Committed ' + id.slice(0, 8) + (refreshed ? '.' : '. History could not refresh.')
+      + (clearFailed ? ' The saved draft could not be removed.' : ''));
   },
 });
 

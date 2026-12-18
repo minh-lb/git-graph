@@ -2,8 +2,11 @@
 //! can be selected; raw filenames never make a round trip through the WebView.
 
 use std::{
+    fs,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::Mutex,
+    time::UNIX_EPOCH,
 };
 
 use chrono::Local;
@@ -33,8 +36,26 @@ struct FileCache {
     files: Vec<ChangedFile>,
 }
 
+// Birth time protects against reuse of the directory inode. A filesystem
+// that cannot supply it does not get a persistent checkout identity.
+fn directory_identity(path: &Path) -> Option<String> {
+    let info = fs::metadata(path).ok()?;
+    if !info.is_dir() {
+        return None;
+    }
+    let born = info.created().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some(format!(
+        "{:x}.{:x}.{:x}.{:x}",
+        info.dev(),
+        info.ino(),
+        born.as_secs(),
+        born.subsec_nanos(),
+    ))
+}
+
 pub struct Explorer {
     path: PathBuf,
+    draft_key: Option<String>,
     history: History,
     include_origin: bool,
     history_limit: HistoryLimit,
@@ -170,9 +191,17 @@ impl Explorer {
         history.refs.retain(|reference| {
             reference.kind != RefKind::Remote || (include_origin && reference.is_origin())
         });
+        let draft_key = repo.worktree.as_deref().and_then(|worktree| {
+            Some(format!(
+                "v2-{}-{}",
+                directory_identity(worktree)?,
+                directory_identity(&repo.git_dir)?,
+            ))
+        });
         let path = repo.worktree.unwrap_or(repo.git_dir);
         Ok(Self {
             path,
+            draft_key,
             history,
             include_origin,
             history_limit,
@@ -182,6 +211,10 @@ impl Explorer {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub fn draft_key(&self) -> Option<&str> {
+        self.draft_key.as_deref()
     }
 
     pub fn contains_commit(&self, id: &str) -> bool {
