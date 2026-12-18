@@ -46,6 +46,17 @@ export function installWorkingChanges({ invoke, revision, reveal, setAppBusy, re
   const notice = message => { $('working-status').textContent = message; };
 
   function controls() {
+    const conflict = entry?.side === 'conflict';
+    const edit = $('working-conflict-editor');
+    edit.hidden = !conflict;
+    edit.disabled = pending || !view || !entry;
+    const count = view?.entries.filter(file => file.side === 'conflict').length ?? 0;
+    const guide = $('working-conflict-guide');
+    guide.hidden = !count && !view?.operation;
+    guide.textContent = count
+      ? count + (count === 1 ? ' unresolved conflict. ' : ' unresolved conflicts. ')
+        + 'Open the file in a text editor, resolve and save it, then stage the resolution using Git. Refresh here to verify. For deleted or non-text files, use Git or another tool.'
+      : view?.operation ? 'Git ' + view.operation + ' is in progress. Finish or abort it outside Git Graph, then refresh.' : '';
     const actionable = entry && patch && entry.side !== 'conflict';
     const word = entry?.side === 'staged' ? 'Unstage' : 'Stage';
     stageFile.textContent = word + ' file';
@@ -182,6 +193,22 @@ export function installWorkingChanges({ invoke, revision, reveal, setAppBusy, re
     if (commit) await refreshHistory(commit);
   }
 
+  $('working-conflict-editor').addEventListener('click', async () => {
+    if (pending || entry?.side !== 'conflict' || !view || generation == null) return;
+    pending = true;
+    setAppBusy(true);
+    controls();
+    try {
+      await invoke('open_conflict_editor', { revision: revision(), generation, entry: entry.id });
+      notice('Editor requested. Save your changes, then refresh after staging the resolution.');
+    } catch (error) {
+      notice(diagnostic(error));
+    } finally {
+      pending = false;
+      setAppBusy(false);
+      controls();
+    }
+  });
   launcher.addEventListener('click', () => void open());
   refresh.addEventListener('click', () => void open());
   stageFile.addEventListener('click', () => void write('stage'));

@@ -134,6 +134,16 @@ try {
         }
         return current(payload.selection.kind === 'reload' ? active : payload.selection);
       }
+      if (command === 'working_status' && window.conflictFixture) return {
+        generation: 22,
+        view: { can_commit: false, operation: 'merge', entries: [
+          { id: 0, path: 'note.txt', side: 'conflict', status: 'UU' },
+        ] },
+      };
+      if (command === 'open_conflict_editor') {
+        if (payload.entry !== 0 || payload.generation !== 22) throw new Error('Wrong conflicted file');
+        return null;
+      }
       if (command === 'working_status') return working();
       if (command === 'working_diff') return workingPatch;
       if (command === 'working_stage') {
@@ -398,6 +408,18 @@ try {
     await work.getByLabel('Commit message').fill('Commit staging fixture');
     await work.getByRole('button', { name: 'Commit staged changes' }).click();
     await page.locator('#notice').filter({ hasText: 'Committed' }).waitFor();
+
+    await page.evaluate(() => { window.conflictFixture = true; });
+    await page.getByRole('button', { name: 'Working Changes', exact: true }).click();
+    await work.getByText(/1 unresolved conflict/).waitFor();
+    await work.getByRole('button', { name: 'UU note.txt' }).click();
+    assert.equal(await work.getByRole('button', { name: 'Stage file', exact: true }).isEnabled(), false);
+    assert.equal(await work.getByRole('button', { name: 'Commit staged changes' }).isEnabled(), false);
+    await work.getByRole('button', { name: 'Open in text editor' }).click();
+    await work.getByText(/Editor requested/).waitFor();
+    await page.evaluate(() => { window.conflictFixture = false; });
+    await work.getByRole('button', { name: 'Refresh' }).click();
+    await work.getByText(/1 unresolved conflict/).waitFor({ state: 'hidden' });
 
     await page.getByRole('button', { name: 'Compare', exact: true }).click();
     const compare = page.getByRole('dialog', { name: 'Compare branches' });

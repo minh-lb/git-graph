@@ -174,3 +174,56 @@ pub(super) async fn working_commit(
     })
     .await
 }
+
+#[tauri::command]
+pub(super) async fn open_conflict_editor(
+    state: State<'_, Shared>,
+    revision: u64,
+    generation: u64,
+    entry: usize,
+) -> Reply<()> {
+    work(state.inner().clone(), move |session, runner| {
+        session.current(revision)?;
+        let path = session
+            .working
+            .tree(generation)?
+            .conflict_editor_target(&runner, entry)
+            .map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        {
+            let status = std::process::Command::new("/usr/bin/open")
+                .args(["-t", "--"])
+                .arg(&path)
+                .status()
+                .map_err(|_| "Could not open the system text editor.")?;
+            if !status.success() {
+                return Err("Could not open the system text editor.".into());
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let mut child = [
+                "/usr/bin/gnome-text-editor",
+                "/usr/bin/gedit",
+                "/usr/bin/kate",
+                "/usr/bin/mousepad",
+            ]
+            .into_iter()
+            .find_map(|program| {
+                std::process::Command::new(program)
+                    .arg(&path)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .ok()
+            })
+            .ok_or("No supported text editor found. Open the file in your own editor.")?;
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Ok(())
+    })
+    .await
+}

@@ -414,6 +414,7 @@ fn main() {
             mutate_branch,
             working_commands::working_status,
             working_commands::working_diff,
+            working_commands::open_conflict_editor,
             working_commands::working_stage,
             working_commands::working_commit,
             compare_commands::compare_branches,
