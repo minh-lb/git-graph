@@ -57,8 +57,8 @@ jobs:
           - runner: macos-15-intel
             bundle: dmg
           - runner: macos-15
-            # Keep the existing artifact name while using the verified ARM64 runner.
-            host: macos-26
+            # The PR gate can use macOS 15 ARM64; release builds keep macOS 26.
+            host: ${{ github.event_name == 'pull_request' && 'macos-15' || 'macos-26' }}
             bundle: dmg
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -69,6 +69,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth xdotool
+      - name: Require an Apple Silicon runner
+        if: matrix.runner == 'macos-15'
+        run: test "$(uname -m)" = arm64
       - run: rustup toolchain install stable --profile minimal --component clippy
       - run: npm ci --ignore-scripts
       - run: cargo +stable test --locked --all-targets
@@ -136,7 +139,11 @@ jobs:
           trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
           test -x "$mount/Git Graph.app/Contents/MacOS/git-graph-desktop"
           plutil -lint "$mount/Git Graph.app/Contents/Info.plist"
-          file "$mount/Git Graph.app/Contents/MacOS/git-graph-desktop"
+          executable="$mount/Git Graph.app/Contents/MacOS/git-graph-desktop"
+          file "$executable"
+          if [[ "$(uname -m)" == arm64 ]]; then
+            lipo "$executable" -verify_arch arm64
+          fi
           if [[ "$RELEASE_ARTIFACTS" == "true" || "$MACOS_NOTARIZE" == "true" ]]; then
             app="$mount/Git Graph.app"
             codesign --verify --deep --strict "$app"

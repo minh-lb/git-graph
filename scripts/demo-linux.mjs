@@ -72,7 +72,7 @@ async function request(route, method = 'GET', body, signal = AbortSignal.timeout
     body: body === undefined ? undefined : JSON.stringify(body), signal,
   });
   const result = await response.json();
-  if (!response.ok || result.value?.error) throw Error(result.value?.message ?? response.statusText);
+  if (!response.ok || result.value?.error) throw Error(result.value?.message || result.value?.error || response.statusText);
   return result.value;
 }
 async function until(description, check, limit = 20000) {
@@ -126,7 +126,20 @@ async function click(selector) {
   await until(selector + ' is actionable', () => enabled(selector));
   const found = await wd('/element', 'POST', { using: 'css selector', value: selector });
   const id = found['element-6066-11e4-a52e-4f735466cecf'];
-  await wd('/element/' + id + '/click', 'POST', {});
+  // Working Changes now has a scrollable parent in addition to the patch.
+  // Center the actual DOM target before WebDriver calculates its click point.
+  await evaluate(`const target = document.querySelector(arguments[0]);
+    if (target?.closest('#working-panel')) target.scrollIntoView({ block: 'center', inline: 'nearest' });`, selector);
+  try {
+    await wd('/element/' + id + '/click', 'POST', {});
+  } catch (error) {
+    const hit = await evaluate(`const target = document.querySelector(arguments[0]);
+      if (!target) return 'detached';
+      const box = target.getBoundingClientRect();
+      const point = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return String(point?.id || point?.className || point?.tagName || 'outside the viewport');`, selector);
+    throw new Error('WebDriver click failed for ' + selector + ' (center hit: ' + hit + ')', { cause: error });
+  }
   await sleep(450);
 }
 async function type(selector, value) {
@@ -442,6 +455,22 @@ try {
   await click('#language');
   await click('#language-menu button[data-language="en"]');
   assert.equal(await content('#scope'), originalScope);
+  await chapter('12  ·  Mở chi tiết ngay dưới commit và xem diff theo tệp');
+  await click('#working-close');
+  const companionRow = await evaluate(`return [...document.querySelectorAll('#history > tr')].findIndex(row =>
+    row.querySelector('.commit-subject')?.textContent === 'Add companion notes from origin') + 1`);
+  assert.ok(companionRow > 0);
+  await click('#history > tr.commit:nth-child(' + companionRow + ') .commit-subject');
+  await contains('#history tr.commit.selected + tr #details', 'from-origin.md');
+  await click('#files button[title="from-origin.md"]');
+  await contains('#diff-dialog[open] #patch', 'Changes pushed by a colleague');
+  await click('#diff-mode');
+  await contains('#diff-dialog[open] #patch', 'Changes pushed by a colleague');
+  x('key', '--clearmodifiers', 'Escape');
+  await until('commit diff dialog closes', async () => !await visible('#diff-dialog[open]'));
+  assert.equal(await evaluate('return document.activeElement.title'), 'from-origin.md');
+  await click('#close-details');
+  assert.equal(await visible('#history #details'), false);
   await chapter('Hoàn tất  ·  Dữ liệu demo và origin đều là repository thử nghiệm');
 } catch (error) {
   if (session) {
