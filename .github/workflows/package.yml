@@ -43,8 +43,8 @@ concurrency:
 
 jobs:
   native:
-    name: Build ${{ matrix.bundle }} (${{ (!inputs.release_artifacts && !inputs.notarize_macos && matrix.verify_runner) || matrix.runner }})
-    runs-on: ${{ (!inputs.release_artifacts && !inputs.notarize_macos && matrix.verify_runner) || matrix.runner }}
+    name: Build ${{ matrix.bundle }} (${{ matrix.host || matrix.runner }})
+    runs-on: ${{ matrix.host || matrix.runner }}
     timeout-minutes: ${{ inputs.notarize_macos && 50 || 25 }}
     strategy:
       fail-fast: false
@@ -57,8 +57,8 @@ jobs:
           - runner: macos-15-intel
             bundle: dmg
           - runner: macos-15
-            # Keep release packaging unchanged; verify ARM64 on another hosted image.
-            verify_runner: macos-26
+            # Keep the existing artifact name while using the verified ARM64 runner.
+            host: macos-26
             bundle: dmg
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - .github/releases/v0.2.0.md
+      - .github/releases/v0.3.0.md
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
 
@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-release-${{ github.ref_type == 'tag' && github.ref_name || 'v0.2.0' }}
+  group: desktop-release-${{ github.ref_type == 'tag' && github.ref_name || 'v0.3.0' }}
   cancel-in-progress: false
 
 jobs:
@@ -21,7 +21,6 @@ jobs:
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       commit: ${{ steps.version.outputs.commit }}
-      recovery_run: ${{ steps.version.outputs.recovery_run }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -33,18 +32,12 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          tag=v0.2.0
+          tag=v0.3.0
           target=$(git rev-parse HEAD)
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             tag="$GITHUB_REF_NAME"
-          elif [[ "$BEFORE" == "7a47262b7e55515f809655fac8ff93f2a0697055" ]]; then
-            # One-time recovery of v0.2.0: all four native builds passed;
-            # only the publishing job's artifact layout assumption failed.
-            git diff --exit-code "$BEFORE" HEAD -- . ':!.github/workflows/release.yml' ':!.github/releases/v0.2.0.md'
-            target="$BEFORE"
-            echo "recovery_run=50009916629" >> "$GITHUB_OUTPUT"
-          elif [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BEFORE:.github/releases/v0.2.0.md" 2>/dev/null; then
-            echo "The initial release was already configured. Push a version tag to release again."
+          elif [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BEFORE:.github/releases/v0.3.0.md" 2>/dev/null; then
+            echo "The v0.3.0 release marker already exists. Push a new version tag for later releases."
             exit 0
           fi
           git merge-base --is-ancestor HEAD origin/main
@@ -66,7 +59,7 @@ jobs:
 
   package:
     needs: version
-    if: needs.version.outputs.tag != '' && needs.version.outputs.recovery_run == ''
+    if: needs.version.outputs.tag != ''
     uses: ./.github/workflows/package.yml
     with:
       release_artifacts: true
@@ -81,11 +74,12 @@ jobs:
 
   publish:
     needs: [version, package]
-    if: ${{ !cancelled() && needs.version.result == 'success' && needs.version.outputs.tag != '' && (needs.package.result == 'success' || needs.version.outputs.recovery_run != '') }}
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.version.outputs.tag != '' && needs.package.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       actions: read
       contents: write
+      pull-requests: read
     env:
       TAG: ${{ needs.version.outputs.tag }}
       TARGET_COMMIT: ${{ needs.version.outputs.commit }}
@@ -95,25 +89,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: needs.version.outputs.recovery_run == ''
         with:
           pattern: git-graph-desktop-*
           path: installers
-      - name: Confirm the recovery run was built from the release target
-        if: needs.version.outputs.recovery_run != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RECOVERY_RUN: ${{ needs.version.outputs.recovery_run }}
-        run: |
-          set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RECOVERY_RUN" --jq .head_sha)" = "$TARGET_COMMIT"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: needs.version.outputs.recovery_run != ''
-        with:
-          pattern: git-graph-desktop-*
-          path: installers
-          run-id: ${{ needs.version.outputs.recovery_run }}
-          github-token: ${{ github.token }}
       - name: Check all four installers and write SHA-256 sums
         shell: bash
         run: |
@@ -165,3 +143,33 @@ jobs:
             installers/*.deb installers/*.dmg installers/SHA256SUMS.txt
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url \
             --jq 'if (.isDraft == false) and (.assets | length == 5) then .url else error("Release is incomplete") end'
+
+      - name: Remove the integrated comparison work branch
+        if: github.ref_type == 'branch' && env.TAG == 'v0.3.0'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branch=feat/gg-next-compare
+          ref="refs/heads/$branch"
+          expected=76212e8b7ec6316754cc11d54e52e3925e21b416
+          # PR #30 carries the comparison and history changes under a squash SHA.
+          # Do not delete a repurposed branch or one used by an open PR.
+          gh auth setup-git --hostname github.com
+          actual=$(git ls-remote --exit-code origin "$ref") || {
+            status=$?
+            if [[ "$status" == 2 ]]; then echo "Comparison branch already absent."; exit 0; fi
+            exit "$status"
+          }
+          [[ "${actual%%$'\t'*}" == "$expected" ]] || { echo "Comparison branch changed; not deleting." >&2; exit 1; }
+          test "$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$GITHUB_REPOSITORY_OWNER:$branch" --jq length)" = 0
+          test "$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f base="$branch" --jq length)" = 0
+          git push --force-with-lease="$ref:$expected" origin ":$ref"
+          if git ls-remote --exit-code origin "$ref"; then
+            echo "Comparison branch still exists." >&2
+            exit 1
+          else
+            test "$?" -eq 2
+          fi

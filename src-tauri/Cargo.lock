@@ -1052,7 +1052,7 @@ dependencies = [
 
 [[package]]
 name = "git-graph"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "rustix",
@@ -1062,7 +1062,7 @@ dependencies = [
 
 [[package]]
 name = "git-graph-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "git-graph",
  "serde",
