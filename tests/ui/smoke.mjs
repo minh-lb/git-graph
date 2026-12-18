@@ -291,23 +291,58 @@ try {
     await mode.click();
     const branchButton = page.getByRole('button', { name: 'Toggle branches', exact: true });
     const detailButton = page.getByRole('button', { name: 'Toggle commit inspector', exact: true });
+    const leftHandle = page.getByRole('separator', { name: 'Resize branches' });
+    const rightHandle = page.getByRole('separator', { name: 'Resize details' });
+    const width = id => page.locator(id).evaluate(node => Math.round(node.getBoundingClientRect().width));
+    const drag = async (handle, delta) => {
+      await handle.waitFor();
+      const bounds = await handle.boundingBox();
+      assert.ok(bounds);
+      const x = bounds.x + bounds.width / 2;
+      const y = bounds.y + bounds.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + delta, y, { steps: 8 });
+      await page.mouse.up();
+    };
+    const leftOriginal = await width('#refs-panel');
+    const rightOriginal = await width('#inspector');
+    await drag(leftHandle, 68);
+    await drag(rightHandle, -86);
+    assert.equal(await width('#refs-panel'), leftOriginal + 68);
+    assert.equal(await width('#inspector'), rightOriginal + 86);
+    await rightHandle.press('ArrowLeft');
+    assert.equal(await width('#inspector'), rightOriginal + 102);
+    await leftHandle.press('Home');
+    assert.equal(await width('#refs-panel'), 122);
+    await leftHandle.press('End');
+    assert.equal(await width('#refs-panel'), Math.floor(1280 * .28));
+    await leftHandle.dblclick();
+    assert.equal(await width('#refs-panel'), leftOriginal);
+    await drag(leftHandle, 68);
+    const savedPanelWidths = [await width('#refs-panel'), await width('#inspector')];
     const before = await page.locator('#history-scroll').evaluate(node => node.clientWidth);
     const rowHeight = await page.locator('#history tr.commit').first().evaluate(node => node.getBoundingClientRect().height);
     assert.ok(rowHeight <= 26, 'commit row height: ' + rowHeight);
-    await branchButton.click();
-    await detailButton.click();
+    await page.getByRole('button', { name: 'Close branches', exact: true }).click();
+    await page.getByRole('button', { name: 'Close details', exact: true }).click();
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'toggle-inspector');
     assert.equal(await branchButton.getAttribute('aria-pressed'), 'false');
     assert.equal(await detailButton.getAttribute('aria-pressed'), 'false');
     assert.equal(await page.locator('#refs-panel').isVisible(), false);
     assert.equal(await page.locator('#inspector').isVisible(), false);
+    assert.equal(await leftHandle.isVisible(), false);
+    assert.equal(await rightHandle.isVisible(), false);
     assert.ok(await page.locator('#history-scroll').evaluate(node => node.clientWidth) > before + 350);
     await branchButton.click();
     await detailButton.click();
     assert.equal(await page.locator('#refs-panel').isVisible(), true);
     assert.equal(await page.locator('#inspector').isVisible(), true);
+    assert.deepEqual([await width('#refs-panel'), await width('#inspector')], savedPanelWidths);
     assert.match(await page.locator('#patch').textContent(), /write_header/);
     await page.setViewportSize({ width: 780, height: 520 });
     await page.waitForFunction(() => document.body.scrollWidth <= innerWidth);
+    assert.ok(await width('.history') >= 225, 'commit history remains usable in a narrow window');
     const openBounds = await page.getByRole('button', { name: 'Open repository…' }).boundingBox();
     assert.ok(openBounds && openBounds.x >= 0 && openBounds.x + openBounds.width <= 780);
     const scopeBounds = await page.locator('#branch-scope').boundingBox();
@@ -366,10 +401,12 @@ try {
     await page.getByRole('button', { name: 'M src/export.rs' }).click();
     await page.locator('#patch .add').filter({ hasText: 'write_header' }).waitFor();
 
-    const theme = page.getByRole('combobox', { name: 'Color theme' });
-    assert.equal(await theme.inputValue(), 'dark');
+    const theme = page.getByRole('switch', { name: 'Light mode' });
+    assert.equal(await theme.getAttribute('aria-checked', { timeout: 3000 }), 'false');
     const darkBackground = await page.locator('html').evaluate(node => getComputedStyle(node).backgroundColor);
-    await theme.selectOption('light');
+    await theme.focus();
+    await theme.press('Space');
+    assert.equal(await theme.getAttribute('aria-checked'), 'true');
     await page.waitForFunction(() => document.documentElement.dataset.nativeTheme === 'light');
     assert.notEqual(await page.locator('html').evaluate(node => getComputedStyle(node).backgroundColor), darkBackground);
     assert.equal(await page.locator('#history tr.commit').count(), capture ? 20 : 6);
@@ -387,7 +424,10 @@ try {
     const selectedSubject = await page.locator('#subject').textContent();
 
     await page.reload();
-    assert.equal(await theme.inputValue(), 'light');
+    assert.equal(await theme.getAttribute('aria-checked'), 'true');
+    // Change the global theme before opening the repo; its own theme wins.
+    await theme.click();
+    await page.waitForFunction(() => document.documentElement.dataset.nativeTheme === 'dark');
     const recent = page.locator('#recent-list');
     await recent.getByText('/demo/git-graph-demo', { exact: true }).waitFor();
     await recent.getByText('/work/git-graph-demo', { exact: true }).waitFor();
@@ -400,9 +440,12 @@ try {
     await page.getByRole('heading', { name: 'git-graph-demo' }).waitFor();
     await page.waitForFunction(() => document.getElementById('scope').textContent.includes('feature/csv-export'));
     assert.equal(await page.locator('#subject').textContent(), selectedSubject);
+    assert.deepEqual([await width('#refs-panel'), await width('#inspector')], savedPanelWidths);
+    assert.equal(await theme.getAttribute('aria-checked'), 'true');
     await page.waitForFunction(() => document.documentElement.dataset.nativeTheme === 'light');
     assert.equal(await page.locator('html').evaluate(node => getComputedStyle(node).colorScheme), 'light');
-    await theme.selectOption('dark');
+    await theme.click();
+    assert.equal(await theme.getAttribute('aria-checked'), 'false');
     await page.waitForFunction(() => document.documentElement.dataset.nativeTheme === 'dark');
     assert.equal(await page.locator('html').evaluate(node => getComputedStyle(node).backgroundColor), darkBackground);
 
@@ -513,6 +556,20 @@ try {
     await page.getByRole('button', { name: 'Open /demo/git-graph-demo' }).click();
     await page.getByRole('button', { name: 'Working Changes', exact: true }).click();
     await work.getByText('The saved draft could not be read.').waitFor({ timeout: 4000 });
+    // Keyboard-open can switch repositories while a pointer is still held down.
+    await page.evaluate(() => { window.fixtureNextRepository = [99, 99]; });
+    const grip = await leftHandle.boundingBox();
+    assert.ok(grip);
+    const gripX = grip.x + grip.width / 2;
+    const gripY = grip.y + grip.height / 2;
+    await page.mouse.move(gripX, gripY);
+    await page.mouse.down();
+    await page.keyboard.press('Control+o');
+    await page.waitForFunction(() => localStorage.getItem('git-graph.workspace.99') !== null);
+    await page.mouse.move(gripX + 90, gripY, { steps: 6 });
+    await page.mouse.up();
+    assert.equal(await width('#refs-panel'), leftOriginal, 'changing repos cancels an active drag');
+
     assert.deepEqual(errors, []);
   }
   if (capture) {

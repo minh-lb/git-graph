@@ -67,20 +67,39 @@ function persistWorkspace() {
     localStorage.setItem('git-graph.workspace.' + snapshot.repo_id, JSON.stringify({
       kind: selection.kind, branch: ref?.name, refKind: ref?.kind, includeOrigin: view.include_origin,
       commit: view.commits[selected]?.id, top: scroll.scrollTop, left: scroll.scrollLeft,
-      hideRefs: $('refs-panel').hidden, hideInspector: $('inspector').hidden, theme: $('theme').value,
+      hideRefs: $('refs-panel').hidden, hideInspector: $('inspector').hidden, panelWidths, theme: document.documentElement.dataset.theme,
     }));
   } catch { /* Browsing does not require storage. */ }
 }
 
+const workspace = $('workspace');
+const panelConfigs = [
+  { key: 'refs', panel: 'refs-panel', toolbar: 'toggle-refs', min: 122, limit: .28, direction: 1 },
+  { key: 'inspector', panel: 'inspector', toolbar: 'toggle-inspector', min: 220, limit: .42, direction: -1 },
+];
+const panelWidths = {};
+
+function setPanelHidden(key, hidden) {
+  const config = panelConfigs.find(panel => panel.key === key);
+  const handle = $('resize-' + key);
+  if (hidden) config.cancelDrag?.();
+  $(config.panel).hidden = handle.hidden = hidden;
+  workspace.classList.toggle('hide-' + key, hidden);
+  $(config.toolbar).setAttribute('aria-pressed', String(!hidden));
+}
+
+function setPanelWidth(key, width) {
+  const valid = Number.isFinite(width) && width > 0;
+  panelWidths[key] = valid ? width : undefined;
+  if (valid) workspace.style.setProperty('--' + key + '-custom', width + 'px');
+  else workspace.style.removeProperty('--' + key + '-custom');
+}
+
 function applyPanels(prefs) {
-  for (const [target, button, cls, hidden] of [
-    ['refs-panel', 'toggle-refs', 'hide-refs', prefs?.hideRefs === true],
-    ['inspector', 'toggle-inspector', 'hide-inspector', prefs?.hideInspector === true],
-  ]) {
-    $(target).hidden = hidden;
-    $('workspace').classList.toggle(cls, hidden);
-    $(button).setAttribute('aria-pressed', String(!hidden));
-  }
+  setPanelHidden('refs', prefs?.hideRefs === true);
+  setPanelHidden('inspector', prefs?.hideInspector === true);
+  setPanelWidth('refs', prefs?.panelWidths?.refs);
+  setPanelWidth('inspector', prefs?.panelWidths?.inspector);
 }
 
 async function restoreScope(prefs) {
@@ -174,6 +193,7 @@ async function editRecent(id, pinned) {
 
 async function switchView(request, { preserve = false, newRepo = false } = {}) {
   if (busy) return false;
+  if (newRepo) for (const panel of panelConfigs) panel.cancelDrag?.();
   persistWorkspace();
   clearTimeout(saveTimer);
   setRetry(null);
@@ -563,16 +583,73 @@ async function openPatch(id, index, display, button) {
   }
 }
 
-for (const [buttonId, panelId, collapsed] of [
-  ['toggle-refs', 'refs-panel', 'hide-refs'],
-  ['toggle-inspector', 'inspector', 'hide-inspector'],
-]) {
-  const button = $(buttonId);
-  const panel = $(panelId);
-  button.addEventListener('click', () => {
-    panel.hidden = !panel.hidden;
-    $('workspace').classList.toggle(collapsed, panel.hidden);
-    button.setAttribute('aria-pressed', String(!panel.hidden));
+for (const config of panelConfigs) {
+  const { key, panel, toolbar, min, limit, direction } = config;
+  const button = $(toolbar);
+  const pane = $(panel);
+  const handle = $('resize-' + key);
+  const currentWidth = () => Math.round(pane.getBoundingClientRect().width);
+  const maximum = () => Math.max(min, Math.floor(workspace.clientWidth * limit));
+  const clamp = width => Math.max(min, Math.min(maximum(), Math.round(width)));
+  const resizeAria = () => {
+    if (handle.hidden || workspace.hidden) return;
+    handle.setAttribute('aria-valuemin', String(min));
+    handle.setAttribute('aria-valuemax', String(maximum()));
+    handle.setAttribute('aria-valuenow', String(clamp(currentWidth())));
+  };
+  new ResizeObserver(resizeAria).observe(pane);
+  new ResizeObserver(resizeAria).observe(workspace);
+  const toggle = () => {
+    setPanelHidden(key, !pane.hidden);
+    if (pane.hidden) button.focus();
+    persistWorkspace();
+  };
+  button.addEventListener('click', toggle);
+  for (const close of workspace.querySelectorAll('[data-close-panel="' + key + '"]')) {
+    close.addEventListener('click', toggle);
+  }
+
+  let drag;
+  config.cancelDrag = () => {
+    if (!drag) return;
+    const { id } = drag;
+    drag = undefined;
+    handle.classList.remove('dragging');
+    if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
+  };
+  handle.addEventListener('pointerdown', event => {
+    if (drag || event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    handle.focus({ preventScroll: true });
+    drag = { id: event.pointerId, x: event.clientX, width: currentWidth() };
+    handle.setPointerCapture(event.pointerId);
+    handle.classList.add('dragging');
+  });
+  handle.addEventListener('pointermove', event => {
+    if (drag?.id !== event.pointerId || pane.hidden) return;
+    const width = clamp(drag.width + direction * (event.clientX - drag.x));
+    if (width !== currentWidth()) setPanelWidth(key, width);
+  });
+  const finish = event => {
+    if (drag?.id !== event.pointerId) return;
+    config.cancelDrag();
+    persistWorkspace();
+  };
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) handle.addEventListener(type, finish);
+  handle.addEventListener('dblclick', () => { setPanelWidth(key, undefined); persistWorkspace(); });
+  handle.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      toggle();
+      return;
+    }
+    const width = {
+      ArrowLeft: currentWidth() - 16 * direction, ArrowRight: currentWidth() + 16 * direction,
+      Home: min, End: maximum(),
+    }[event.key];
+    if (width === undefined) return;
+    event.preventDefault();
+    if (clamp(width) !== currentWidth()) setPanelWidth(key, clamp(width));
     persistWorkspace();
   });
 }
@@ -665,7 +742,9 @@ const themeKey = 'git-graph-theme';
 function applyTheme(value) {
   const theme = value === 'light' ? 'light' : 'dark';
   document.documentElement.dataset.theme = theme;
-  $('theme').value = theme;
+  const light = theme === 'light';
+  $('theme').setAttribute('aria-checked', String(light));
+  $('theme').title = light ? 'Switch to dark mode' : 'Switch to light mode';
   try { localStorage.setItem(themeKey, theme); } catch { /* storage may be disabled */ }
   if (window.__TAURI__?.core) {
     void invoke('set_color_theme', { theme }).catch(error => console.warn('Native theme:', error));
@@ -675,8 +754,8 @@ function applyTheme(value) {
 let storedTheme;
 try { storedTheme = localStorage.getItem(themeKey); } catch { /* use Dark */ }
 applyTheme(storedTheme);
-$('theme').addEventListener('change', event => {
-  applyTheme(event.currentTarget.value);
+$('theme').addEventListener('click', () => {
+  applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
   persistWorkspace();
 });
 
