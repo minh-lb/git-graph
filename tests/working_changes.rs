@@ -341,3 +341,45 @@ fn full_stage_rejects_an_alternate_index_that_captured_unreviewed_bytes() {
     assert_eq!(git(path, &["show", ":file"]), "base");
     assert!(git(path, &["diff", "--cached", "--name-only"]).is_empty());
 }
+
+#[test]
+fn conflict_editor_target_is_a_live_regular_repository_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let runner = fixture(root);
+    fs::write(root.join("note.txt"), "base\n").unwrap();
+    git(root, &["add", "note.txt"]);
+    git(root, &["commit", "-m", "base"]);
+    git(root, &["switch", "-c", "side"]);
+    fs::write(root.join("note.txt"), "side\n").unwrap();
+    git(root, &["commit", "-am", "side"]);
+    git(root, &["switch", "main"]);
+    fs::write(root.join("note.txt"), "main\n").unwrap();
+    git(root, &["commit", "-am", "main"]);
+    let result = Command::new("git")
+        .current_dir(root)
+        .args(["merge", "side"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    let tree = read(&runner, root).unwrap();
+    assert_eq!(tree.view().operation, Some("merge"));
+    let entry = id(&tree, Side::Conflict, "note.txt");
+    let target = tree.conflict_editor_target(&runner, entry).unwrap();
+    assert_eq!(target, root.canonicalize().unwrap().join("note.txt"));
+    let outside = tempfile::NamedTempFile::new().unwrap();
+    fs::remove_file(&target).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &target).unwrap();
+    assert!(tree.conflict_editor_target(&runner, entry).is_err());
+    fs::remove_file(&target).unwrap();
+    assert!(tree.conflict_editor_target(&runner, entry).is_err());
+    fs::write(&target, b"binary\0").unwrap();
+    assert!(tree.conflict_editor_target(&runner, entry).is_err());
+    fs::remove_file(&target).unwrap();
+    fs::hard_link(outside.path(), &target).unwrap();
+    assert!(tree.conflict_editor_target(&runner, entry).is_err());
+    fs::remove_file(&target).unwrap();
+    fs::write(&target, "resolved\n").unwrap();
+    git(root, &["add", "note.txt"]);
+    assert!(tree.conflict_editor_target(&runner, entry).is_err());
+}

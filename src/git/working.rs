@@ -5,7 +5,7 @@ use std::{
     io::{Read, Write},
     os::unix::{
         ffi::OsStrExt,
-        fs::{DirBuilderExt, OpenOptionsExt},
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -55,6 +55,7 @@ pub struct StatusEntry {
 pub struct StatusView {
     pub entries: Vec<StatusEntry>,
     pub can_commit: bool,
+    pub operation: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -104,9 +105,10 @@ pub fn read(runner: &GitRunner, path: &Path) -> Result<WorkingTree, Error> {
     {
         return Err(CHANGED);
     }
+    let operation = operation(&repo.git_dir);
     let can_commit = entries.iter().any(|e| e.side == Side::Staged)
         && !entries.iter().any(|e| e.side == Side::Conflict)
-        && !in_operation(&repo.git_dir);
+        && operation.is_none();
     Ok(WorkingTree {
         root,
         git_dir: repo.git_dir,
@@ -116,6 +118,7 @@ pub fn read(runner: &GitRunner, path: &Path) -> Result<WorkingTree, Error> {
         view: StatusView {
             entries,
             can_commit,
+            operation,
         },
     })
 }
@@ -123,6 +126,44 @@ pub fn read(runner: &GitRunner, path: &Path) -> Result<WorkingTree, Error> {
 impl WorkingTree {
     pub fn view(&self) -> &StatusView {
         &self.view
+    }
+
+    pub fn conflict_editor_target(&self, runner: &GitRunner, id: usize) -> Result<PathBuf, Error> {
+        let entry = self.entry(id)?;
+        if entry.side != Side::Conflict {
+            return Err(Error::CorruptData("Select an unresolved conflict first."));
+        }
+        self.check(runner)?;
+        let relative = OsStr::from_bytes(&entry.raw_path);
+        validate_file(&self.root, relative)?;
+        let joined = self.root.join(relative);
+        let unavailable = || {
+            Error::CorruptData("Only existing UTF-8 conflicted files up to 8 MiB can be opened.")
+        };
+        let fd = open(
+            &joined,
+            OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|_| unavailable())?;
+        let file = File::from(fd);
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata.nlink() != 1 {
+            return Err(unavailable());
+        }
+        let mut bytes = Vec::new();
+        file.take(8 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+        if bytes.len() > 8 * 1024 * 1024
+            || bytes.contains(&0)
+            || std::str::from_utf8(&bytes).is_err()
+        {
+            return Err(unavailable());
+        }
+        if joined.canonicalize()? != self.root.canonicalize()?.join(relative) {
+            return Err(unavailable());
+        }
+        self.check(runner)?;
+        Ok(joined)
     }
 
     pub fn diff(&self, runner: &GitRunner, entry: usize) -> Result<WorkingDiff, Error> {
@@ -638,17 +679,21 @@ fn head_changed(
     })
 }
 
-fn in_operation(git_dir: &Path) -> bool {
+fn operation(git_dir: &Path) -> Option<&'static str> {
     [
-        "MERGE_HEAD",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "rebase-merge",
-        "rebase-apply",
-        "sequencer",
+        ("rebase-merge", "rebase"),
+        ("rebase-apply", "rebase or patch application"),
+        ("MERGE_HEAD", "merge"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+        ("sequencer", "sequenced operation"),
     ]
-    .iter()
-    .any(|name| git_dir.join(name).exists())
+    .into_iter()
+    .find_map(|(marker, name)| git_dir.join(marker).exists().then_some(name))
+}
+
+fn in_operation(git_dir: &Path) -> bool {
+    operation(git_dir).is_some()
 }
 
 fn read_index(path: &Path) -> Result<Option<Vec<u8>>, Error> {
