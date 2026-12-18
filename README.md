@@ -44,7 +44,7 @@ For download verification, use [SHA256SUMS.txt](https://github.com/minh-lb/git-g
 
 ## Use
 
-Drag the divider beside **Branches** or **Details** to resize that panel. Double-click a divider to reset it, or focus it and use the arrow keys. Close either panel with its **×** button and reopen it from the toolbar. Git Graph remembers the width and visibility per repository. Use the moon/sun switch to toggle Dark/Light. The language menu switches between English and Tiếng Việt and remembers your choice. Branches, cached origin branches and tags can each collapse without changing the graph. Toolbar icons include tooltips and keyboard-accessible labels.
+Drag the divider beside **Branches** to resize the sidebar. Double-click the divider to reset its width, or focus it and use the arrow keys. Close the sidebar with its **×** button and reopen it from the toolbar. Git Graph remembers the sidebar width and visibility per repository. Use the moon/sun switch to toggle Dark/Light. The language menu switches between English and Tiếng Việt and remembers your choice. Branches, cached origin branches and tags can each collapse without changing the graph. Toolbar icons include tooltips and keyboard-accessible labels.
 
 1. **Open Repository…** takes a local Git folder. Reopen or pin it under **Recent Repositories**; the app restores the previous graph view where the references still exist.
 2. Use **Graph branch** and its search to browse a branch. **All branches** is the default, and **Include origin** adds the remote-tracking refs already on disk. Nothing fetches automatically. **Load older commits** extends the view when more history is available.
