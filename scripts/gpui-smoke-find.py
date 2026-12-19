@@ -20,12 +20,14 @@ with open(sys.argv[1], newline="", encoding="utf-8") as capture:
             x, y, width, height = map(int, row[6:10])
             lines[tuple(row[1:5])].append((word, x, y, x + width, y + height))
 
-needle = normalize(sys.argv[2])
+needles = [normalize(label) for label in sys.argv[2:] if normalize(label)]
 for line in lines.values():
-    offset = "".join(word[0] for word in line).find(needle)
-    if offset == -1:
+    text = "".join(word[0] for word in line)
+    hit = next((needle for needle in needles if needle in text), None)
+    if hit is None:
         continue
-    end = offset + len(needle)
+    offset = text.index(hit)
+    end = offset + len(hit)
     position = 0
     boxes = []
     for word, *box in line:

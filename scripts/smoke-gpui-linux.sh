@@ -33,6 +33,10 @@ git -C "$repo" config user.email "gpui-smoke@example.invalid"
 for n in {1..12}; do
     printf 'Fixture change %s\n' "$n" >>"$repo/history.txt"
     git -C "$repo" add history.txt
+    if [[ $journey == review && $n == 4 ]]; then
+        printf 'Search verified marker\n' >"$repo/review-proof.txt"
+        git -C "$repo" add review-proof.txt
+    fi
     git -C "$repo" commit --quiet -m "Fixture commit $n"
 done
 git -C "$repo" branch topic HEAD~4
@@ -56,14 +60,13 @@ workspace="$XDG_STATE_HOME/git-graph/workspace.json"
 frame="${screenshot%.png}-journey.png"
 
 wait_text() {
-    local label=$1
     local until=$((SECONDS + 25))
     while (( SECONDS < until )); do
         kill -0 "$pid" 2>/dev/null || return 1
         if import -window "$window" "$frame" 2>/dev/null &&
             convert "$frame" -colorspace gray -auto-level -resize 200% "$work/ocr.png" &&
             tesseract "$work/ocr.png" stdout --psm 11 tsv >"$work/ocr.tsv" 2>/dev/null &&
-            python3 "$script_dir/gpui-smoke-find.py" "$work/ocr.tsv" "$label"; then
+            python3 "$script_dir/gpui-smoke-find.py" "$work/ocr.tsv" "$@"; then
             return 0
         fi
         sleep 0.2
@@ -120,11 +123,15 @@ PYTHON
     xdotool key ctrl+f
     wait_text "Loaded commits" >/dev/null || fail "Ctrl+F did not open native commit search."
     xdotool type --clearmodifiers 'Fixture commit 4'
-    wait_text "1 match" >/dev/null || fail "The fixture commit was not found."
+    # Tesseract on both runner architectures read the small numeral 1 as l.
+    wait_text "1 match" "l match" "I match" >/dev/null || fail "The fixture commit was not found."
     xdotool key Return
     wait_text "New local branch" >/dev/null || fail "Enter did not open the matched commit details."
     cp "$frame" "$prefix-search.png"
-    echo "GPUI found the fixture commit using Ctrl+F and opened its details using Enter."
+    click_text "review-proof.txt"
+    wait_text "Search verified marker" >/dev/null || fail "The opened commit did not show the expected file diff."
+    cp "$frame" "$prefix-search-diff.png"
+    echo "GPUI found the fixture commit using Ctrl+F, opened its details using Enter, and showed its file diff."
 }
 
 deadline=$((SECONDS + 30))
