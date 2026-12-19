@@ -6,6 +6,7 @@ on:
       - .github/workflows/verify-gpui.yml
       - desktop-gpui/**
       - scripts/smoke-gpui-linux.sh
+      - scripts/gpui-smoke-find.py
       - src/**
       - tests/desktop_history.rs
       - Cargo.*
@@ -50,11 +51,11 @@ jobs:
       - name: Launch native repository window
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool imagemagick mesa-vulkan-drivers
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool imagemagick mesa-vulkan-drivers tesseract-ocr tesseract-ocr-eng
           xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh desktop-gpui/target/debug/git-graph-gpui gpui-smoke-dark.png dark
-          xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh desktop-gpui/target/debug/git-graph-gpui gpui-smoke-light.png light
+          xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh desktop-gpui/target/debug/git-graph-gpui gpui-smoke-light.png light review
       - name: Save native screenshot
-        if: runner.os == 'Linux' && success()
+        if: runner.os == 'Linux' && !cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gpui-smoke-${{ matrix.os }}

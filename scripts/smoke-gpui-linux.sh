@@ -5,6 +5,8 @@ set -euo pipefail
 app=${1:?pass the GPUI executable}
 screenshot=${2:?pass a path for the screenshot}
 theme=${3:-dark}
+journey=${4:-launch}
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 case "$theme" in
     dark) color=141920 ;;
     light) color=F7F9FB ;;
@@ -35,6 +37,9 @@ for n in {1..12}; do
 done
 git -C "$repo" branch topic HEAD~4
 git -C "$repo" tag v0.0.1 HEAD~8
+if [[ $journey == review ]]; then
+    printf 'Stage candidate alpha\nLeave candidate beta\n' >>"$repo/history.txt"
+fi
 
 mkdir -p "$XDG_STATE_HOME/git-graph"
 printf '{"recent":[],"theme":"%s"}\n' "$theme" >"$XDG_STATE_HOME/git-graph/workspace.json"
@@ -45,6 +50,72 @@ fail() {
     printf '%s\n' "$1" >&2
     cat "$work/app.log" >&2
     exit 1
+}
+
+workspace="$XDG_STATE_HOME/git-graph/workspace.json"
+frame="${screenshot%.png}-journey.png"
+
+wait_text() {
+    local label=$1
+    local until=$((SECONDS + 25))
+    while (( SECONDS < until )); do
+        kill -0 "$pid" 2>/dev/null || return 1
+        if import -window "$window" "$frame" 2>/dev/null &&
+            convert "$frame" -colorspace gray -auto-level -resize 200% "$work/ocr.png" &&
+            tesseract "$work/ocr.png" stdout --psm 11 tsv >"$work/ocr.tsv" 2>/dev/null &&
+            python3 "$script_dir/gpui-smoke-find.py" "$work/ocr.tsv" "$label"; then
+            return 0
+        fi
+        sleep 0.2
+    done
+    return 1
+}
+
+click_text() {
+    local label=$1 point x y
+    point=$(wait_text "$label") || fail "Did not find '$label' in native window."
+    # The OCR helper emits exactly a pair of coordinates relative to the capture.
+    read -r x y <<<"$point"
+    xdotool mousemove --window "$window" "$x" "$y" click 1
+}
+
+review_working_changes() {
+    local prefix=${screenshot%.png}
+    timeout 5 xdotool windowfocus --sync "$window"
+    click_text "Working Changes"
+    click_text "history.txt"
+    wait_text "Stage candidate alpha" >/dev/null || fail "Unified diff did not show the added line."
+    cp "$frame" "$prefix-unified.png"
+    click_text "Stage candidate alpha"
+    click_text "Side by side"
+    wait_text "Stage selected 1" >/dev/null || fail "Switching modes lost the selected line."
+    wait_text "Before" >/dev/null || fail "Side-by-side diff was not displayed."
+    cp "$frame" "$prefix-split.png"
+
+    click_text "Stage selected 1"
+    local until=$((SECONDS + 15))
+    while ! git -C "$repo" show :history.txt | grep -Fx 'Stage candidate alpha' >/dev/null; do
+        (( SECONDS < until )) || fail "The selected line never reached the Git index."
+        sleep 0.2
+    done
+    local expected="$work/expected-history"
+    git -C "$repo" show HEAD:history.txt >"$expected"
+    printf 'Stage candidate alpha\n' >>"$expected"
+    git -C "$repo" show :history.txt | cmp - "$expected" || fail "The Git index changed beyond the selected line."
+    printf 'Leave candidate beta\n' >>"$expected"
+    cmp "$repo/history.txt" "$expected" || fail "Staging changed the working file."
+    python3 - "$workspace" <<'PYTHON' || fail "Side-by-side preference was not saved."
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as file:
+    assert json.load(file)["split_diff"] is True
+PYTHON
+
+    click_text "Unstaged"
+    wait_text "Leave candidate beta" >/dev/null || fail "Remaining unstaged line is missing."
+    xdotool key Escape
+    wait_text "Working Changes" >/dev/null || fail "Escape did not dismiss the diff."
+    echo "GPUI switched diff modes, staged only the selected line, and dismissed the diff with Escape."
 }
 
 deadline=$((SECONDS + 30))
@@ -70,6 +141,9 @@ assert state["recent"][0]["path"] == os.path.realpath(sys.argv[2])
 assert state["theme"] == sys.argv[3]
 PYTHON
                 echo "GPUI rendered the disposable Git history in a native X11 window ($theme theme, $colors colors)."
+                if [[ $journey == review ]]; then
+                    review_working_changes
+                fi
                 exit 0
             fi
         fi
