@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - .github/releases/v0.3.0.md
+      - .github/releases/v0.4.0.md
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
 
@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-release-${{ github.ref_type == 'tag' && github.ref_name || 'v0.3.0' }}
+  group: desktop-release-${{ github.ref_type == 'tag' && github.ref_name || 'v0.4.0' }}
   cancel-in-progress: false
 
 jobs:
@@ -32,12 +32,12 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          tag=v0.3.0
+          tag=v0.4.0
           target=$(git rev-parse HEAD)
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             tag="$GITHUB_REF_NAME"
-          elif [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BEFORE:.github/releases/v0.3.0.md" 2>/dev/null; then
-            echo "The v0.3.0 release marker already exists. Push a new version tag for later releases."
+          elif [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BEFORE:.github/releases/v0.4.0.md" 2>/dev/null; then
+            echo "The v0.4.0 release marker already exists. Push a new version tag for later releases."
             exit 0
           fi
           git merge-base --is-ancestor HEAD origin/main
@@ -143,33 +143,3 @@ jobs:
             installers/*.deb installers/*.dmg installers/SHA256SUMS.txt
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url \
             --jq 'if (.isDraft == false) and (.assets | length == 5) then .url else error("Release is incomplete") end'
-
-      - name: Remove the integrated comparison work branch
-        if: github.ref_type == 'branch' && env.TAG == 'v0.3.0'
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          branch=feat/gg-next-compare
-          ref="refs/heads/$branch"
-          expected=76212e8b7ec6316754cc11d54e52e3925e21b416
-          # PR #30 carries the comparison and history changes under a squash SHA.
-          # Do not delete a repurposed branch or one used by an open PR.
-          gh auth setup-git --hostname github.com
-          actual=$(git ls-remote --exit-code origin "$ref") || {
-            status=$?
-            if [[ "$status" == 2 ]]; then echo "Comparison branch already absent."; exit 0; fi
-            exit "$status"
-          }
-          [[ "${actual%%$'\t'*}" == "$expected" ]] || { echo "Comparison branch changed; not deleting." >&2; exit 1; }
-          test "$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f head="$GITHUB_REPOSITORY_OWNER:$branch" --jq length)" = 0
-          test "$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f base="$branch" --jq length)" = 0
-          git push --force-with-lease="$ref:$expected" origin ":$ref"
-          if git ls-remote --exit-code origin "$ref"; then
-            echo "Comparison branch still exists." >&2
-            exit 1
-          else
-            test "$?" -eq 2
-          fi

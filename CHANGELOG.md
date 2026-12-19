@@ -6,6 +6,14 @@
 - Collapse local branches, origin branches, and tags independently; keep the graph selection unchanged.
 - Use compact toolbar icons with accessible labels, and round bends in graph paths without changing crossings.
 
+## 0.4.0
+
+- Expand commit details inline and open changed-file diffs in a dialog.
+- Open Working Changes above commit history to inspect, stage, and commit local edits.
+- Switch between English and Vietnamese or light and dark mode from the toolbar.
+- Resize or collapse the branch sidebar; collapse local branches, origin branches, and tags independently.
+- Use a compact Include origin switch (cached refs only) and rounded graph connectors.
+
 ## 0.3.0
 
 - Restore recent repositories, branch scope, selection, and layout on reopen.
