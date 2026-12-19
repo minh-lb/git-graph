@@ -19,9 +19,11 @@ impl Desktop {
         {
             return;
         }
+        let locale = self.workspace.locale;
         let panel = self.search.get_or_insert_with(|| {
-            let input = cx
-                .new(|cx| InputState::new(window, cx).placeholder("Subject, hash, author or ref"));
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(locale.text("Subject, hash, author or ref"))
+            });
             let observer = cx.subscribe(&input, |view, _, event, cx| match event {
                 InputEvent::Change => {
                     view.refresh_search(cx);
@@ -150,29 +152,36 @@ impl Desktop {
                         .child(Input::new(&panel.input)),
                 )
                 .child(div().text_color(rgb(palette.muted)).child(if panel.empty {
-                    "Loaded commits".to_string()
+                    self.workspace.locale.text("Loaded commits").to_string()
                 } else {
                     match panel.hits.len() {
-                        0 => "No matches in loaded commits".to_string(),
-                        1 => "1 match".to_string(),
+                        0 => self
+                            .workspace
+                            .locale
+                            .text("No matches in loaded commits")
+                            .to_string(),
+                        1 => self.workspace.locale.text("1 match").to_string(),
+                        count if self.workspace.locale == super::Locale::Vietnamese => {
+                            format!("{count} kết quả")
+                        }
                         count => format!("{count} matches"),
                     }
                 }))
                 .child(
                     button("previous-hit", "↑")
-                        .aria_label("Previous match")
+                        .aria_label(self.workspace.locale.text("Previous match"))
                         .when(!allow_seek, |button| button.opacity(0.45))
                         .on_click(cx.listener(|view, _, _, cx| view.seek_search(true, cx))),
                 )
                 .child(
                     button("next-hit", "↓")
-                        .aria_label("Next match")
+                        .aria_label(self.workspace.locale.text("Next match"))
                         .when(!allow_seek, |button| button.opacity(0.45))
                         .on_click(cx.listener(|view, _, _, cx| view.seek_search(false, cx))),
                 )
                 .child(
                     button("close-search", "×")
-                        .aria_label("Close commit search")
+                        .aria_label(self.workspace.locale.text("Close commit search"))
                         .on_click(cx.listener(|view, _, window, cx| {
                             view.close_search(window, cx);
                         })),

@@ -43,6 +43,8 @@ pub struct Workspace {
     pub sidebar: Sidebar,
     #[serde(default)]
     pub split_diff: bool,
+    #[serde(default)]
+    pub locale: Locale,
 }
 
 impl Workspace {
@@ -141,6 +143,141 @@ impl Workspace {
             *count <= LIMIT
         });
         self.recent.sort_by_key(|item| !item.pinned);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+pub enum Locale {
+    #[default]
+    #[serde(rename = "en")]
+    English,
+    #[serde(rename = "vi")]
+    Vietnamese,
+}
+
+impl Locale {
+    pub const ALL: [Self; 2] = [Self::English, Self::Vietnamese];
+
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::English => "🇬🇧",
+            Self::Vietnamese => "🇻🇳",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::English => "English",
+            Self::Vietnamese => "Tiếng Việt",
+        }
+    }
+
+    pub fn text(self, label: &'static str) -> &'static str {
+        if self == Self::English {
+            return label;
+        }
+        match label {
+            "1 match" => "1 kết quả",
+            "After" => "Sau",
+            "All branches" => "Tất cả nhánh",
+            "Back to history" => "Về lịch sử",
+            "Before" => "Trước",
+            "Cancel" => "Hủy",
+            "Changed files since merge base" => "Tệp thay đổi kể từ commit gốc chung",
+            "Choose a local Git repository to view its history." => {
+                "Chọn repo Git cục bộ để xem lịch sử."
+            }
+            "Close" => "Đóng",
+            "Close commit search" => "Đóng tìm kiếm commit",
+            "Close comparison" => "Đóng so sánh",
+            "Close diff" => "Đóng bản diff",
+            "Commit list truncated" => "Danh sách commit đã được rút gọn",
+            "Commit message must be at most 64 KiB." => {
+                "Nội dung commit không được vượt quá 64 KiB."
+            }
+            "Commit staged changes" => "Commit thay đổi đã stage",
+            "Compare branches" => "So sánh nhánh",
+            "Confirm branch change" => "Xác nhận thay đổi nhánh",
+            "Conflict" => "Xung đột",
+            "Create branch" => "Tạo nhánh",
+            "Delete…" => "Xóa…",
+            "Detached HEAD" => "HEAD tách rời",
+            "Fetch origin" => "Fetch origin",
+            "File diff" => "So sánh tệp",
+            "File list truncated" => "Danh sách tệp đã được rút gọn",
+            "Find commits" => "Tìm commit",
+            "Forget" => "Bỏ mục này",
+            "GPUI development build" => "Bản phát triển GPUI",
+            "Hide branch sidebar" => "Ẩn danh sách nhánh",
+            "Hide origin" => "Ẩn origin",
+            "Include origin" => "Hiện origin",
+            "Language" => "Ngôn ngữ",
+            "Light mode" => "Chế độ sáng",
+            "Load older commits" => "Tải commit cũ hơn",
+            "Loaded commits" => "Commit đã tải",
+            "Loading…" => "Đang tải…",
+            "Local branches" => "Nhánh cục bộ",
+            "Manage selected branch…" => "Quản lý nhánh đã chọn…",
+            "New local branch…" => "Tạo nhánh cục bộ…",
+            "New origin branch…" => "Tạo nhánh trên origin…",
+            "Next match" => "Kết quả sau",
+            "No changed files" => "Không có tệp thay đổi",
+            "No matches in loaded commits" => "Không có kết quả trong các commit đã tải",
+            "No merged local branches with a removed upstream." => {
+                "Không có nhánh cục bộ đã merge và mất nhánh theo dõi."
+            }
+            "No text diff" => "Không có diff văn bản",
+            "No unique commits" => "Không có commit riêng",
+            "No upstream" => "Không có nhánh theo dõi",
+            "No working changes" => "Không có thay đổi chưa commit",
+            "Open Repository…" => "Mở repo…",
+            "Open a Git repository" => "Mở repo Git",
+            "Open text editor" => "Mở trình soạn thảo",
+            "Origin branches" => "Nhánh origin",
+            "Origin fetched" => "Đã fetch origin",
+            "Pin" => "Ghim",
+            "Preview local cleanup" => "Xem trước danh sách dọn nhánh",
+            "Previous match" => "Kết quả trước",
+            "Pull (FF only)" => "Pull (chỉ fast-forward)",
+            "Recent" => "Gần đây",
+            "Recent repositories" => "Repo gần đây",
+            "Refresh Working Changes" => "Tải lại thay đổi chưa commit",
+            "Refresh history" => "Tải lại lịch sử",
+            "Rename" => "Đổi tên",
+            "Resize branch sidebar" => "Đổi độ rộng danh sách nhánh",
+            "Resolve and save the file in your editor. Stage it using Git, then refresh here. Use Git or another tool for deleted or non-text files." => {
+                "Sửa xung đột và lưu tệp trong trình soạn thảo. Dùng Git để stage rồi tải lại ở đây. Với tệp đã xóa hoặc không phải văn bản, dùng Git hoặc công cụ khác."
+            }
+            "Select the base branch" => "Chọn nhánh gốc",
+            "Show branch sidebar" => "Hiện danh sách nhánh",
+            "Side by side" => "Cạnh nhau",
+            "Stage file" => "Stage tệp",
+            "Stage selected" => "Stage phần đã chọn",
+            "Staged" => "Đã stage",
+            "Switch to dark mode" => "Chuyển sang chế độ tối",
+            "Switch to light mode" => "Chuyển sang chế độ sáng",
+            "Sync status" => "Trạng thái đồng bộ",
+            "Tags" => "Thẻ",
+            "Unified" => "Gộp dòng",
+            "Unpin" => "Bỏ ghim",
+            "Unstage file" => "Bỏ stage tệp",
+            "Unstage selected" => "Bỏ stage phần đã chọn",
+            "Unstaged" => "Chưa stage",
+            "Untracked" => "Chưa được theo dõi",
+            "Working Changes" => "Thay đổi chưa commit",
+            "Commit message" => "Nội dung commit",
+            "New branch name" => "Tên nhánh mới",
+            "Push to" => "Push lên",
+            "Publish" => "Đẩy nhánh mới lên",
+            "Confirm branch deletion" => "Xác nhận xóa nhánh",
+            "Review selected branches" => "Xem các nhánh đã chọn",
+            "Local branch cleanup" => "Dọn nhánh cục bộ",
+            "Only in" => "Chỉ có ở",
+            "merged into" => "đã merge vào",
+            "Binary file" => "Tệp nhị phân",
+            "Diff truncated" => "Diff đã được rút gọn",
+            _ => label,
+        }
     }
 }
 
@@ -287,6 +424,22 @@ impl Sidebar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_prefers_english_for_existing_files_and_persists_vietnamese() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("workspace.json");
+        fs::write(&path, r#"{"recent":[]}"#).unwrap();
+        let mut state = Workspace::load(&path).unwrap();
+        assert_eq!(state.locale, Locale::English);
+        assert_eq!(state.locale.text("Working Changes"), "Working Changes");
+        state.locale = Locale::Vietnamese;
+        state.save(&path).unwrap();
+        let locale = Workspace::load(&path).unwrap().locale;
+        assert_eq!(locale, Locale::Vietnamese);
+        assert_eq!(locale.text("Working Changes"), "Thay đổi chưa commit");
+        assert_eq!(locale.text("untranslated"), "untranslated");
+    }
 
     #[test]
     fn sidebar_width_clamps_for_window_without_erasing_the_saved_preference() {

@@ -40,7 +40,7 @@ impl Desktop {
             .when(!binary, |header| {
                 header
                     .child(
-                        button("diff-unified", "Unified")
+                        button("diff-unified", self.workspace.locale.text("Unified"))
                             .aria_toggled(if split {
                                 gpui::Toggled::False
                             } else {
@@ -56,7 +56,7 @@ impl Desktop {
                             })),
                     )
                     .child(
-                        button("diff-split", "Side by side")
+                        button("diff-split", self.workspace.locale.text("Side by side"))
                             .aria_toggled(if split {
                                 gpui::Toggled::True
                             } else {
@@ -74,26 +74,34 @@ impl Desktop {
             })
             .child(
                 button("diff-close", "×")
-                    .aria_label("Close diff")
+                    .aria_label(self.workspace.locale.text("Close diff"))
                     .on_click(cx.listener(move |view, _, _, cx| close(view, cx))),
             );
         if let Some(preview) = &self.working_patch
             && preview.side != Side::Conflict
         {
-            let verb = if preview.side == Side::Staged {
-                "Unstage"
-            } else {
-                "Stage"
-            };
+            let staged = preview.side == Side::Staged;
+            let locale = self.workspace.locale;
             header = header.child(
-                button("diff-file", format!("{verb} file"))
-                    .on_click(cx.listener(|view, _, _, cx| view.apply_working(false, cx))),
+                button(
+                    "diff-file",
+                    locale.text(if staged { "Unstage file" } else { "Stage file" }),
+                )
+                .on_click(cx.listener(|view, _, _, cx| view.apply_working(false, cx))),
             );
             if !preview.selected.is_empty() {
                 header = header.child(
                     button(
                         "diff-selected",
-                        format!("{verb} selected ({})", preview.selected.len()),
+                        format!(
+                            "{} ({})",
+                            locale.text(if staged {
+                                "Unstage selected"
+                            } else {
+                                "Stage selected"
+                            }),
+                            preview.selected.len()
+                        ),
                     )
                     .on_click(cx.listener(|view, _, _, cx| view.apply_working(true, cx))),
                 );
@@ -106,14 +114,20 @@ impl Desktop {
         if conflict {
             header = header
                 .child(
-                    button("open-conflict-editor", "Open text editor")
-                        .when(self.busy, |button| button.opacity(0.5))
-                        .on_click(cx.listener(|view, _, _, cx| view.open_conflict_editor(cx))),
+                    button(
+                        "open-conflict-editor",
+                        self.workspace.locale.text("Open text editor"),
+                    )
+                    .when(self.busy, |button| button.opacity(0.5))
+                    .on_click(cx.listener(|view, _, _, cx| view.open_conflict_editor(cx))),
                 )
                 .child(
-                    button("refresh-conflict", "Refresh Working Changes")
-                        .when(self.busy, |button| button.opacity(0.5))
-                        .on_click(cx.listener(|view, _, _, cx| view.load_working(cx))),
+                    button(
+                        "refresh-conflict",
+                        self.workspace.locale.text("Refresh Working Changes"),
+                    )
+                    .when(self.busy, |button| button.opacity(0.5))
+                    .on_click(cx.listener(|view, _, _, cx| view.load_working(cx))),
                 );
         }
         // Stable column widths keep separately virtualized rows aligned. Byte
@@ -199,7 +213,7 @@ impl Desktop {
                     .id("file-diff")
                     .track_focus(focus)
                     .role(gpui::Role::Dialog)
-                    .aria_label("File diff")
+                    .aria_label(self.workspace.locale.text("File diff"))
                     .on_key_down(cx.listener(move |view, event: &gpui::KeyDownEvent, _, cx| {
                         if event.keystroke.key == "escape" {
                             close(view, cx);
@@ -211,12 +225,12 @@ impl Desktop {
                     .flex_col()
                     .child(header)
                     .when(conflict, |pane| pane.child(div().px_2().py_1().text_color(rgb(palette.muted))
-                        .child("Resolve and save the file in your editor. Stage it using Git, then refresh here. Use Git or another tool for deleted or non-text files.")))
+                        .child(self.workspace.locale.text("Resolve and save the file in your editor. Stage it using Git, then refresh here. Use Git or another tool for deleted or non-text files."))))
                     .children(self.notice.as_ref().map(|text| div().px_2().py_1().text_color(rgb(palette.accent)).child(text.clone())))
                     .children(self.error.as_ref().map(|text| div().px_2().py_1().text_color(rgb(palette.danger)).child(text.clone())))
-                    .when(binary, |pane| pane.child(div().px_2().child("Binary file")))
+                    .when(binary, |pane| pane.child(div().px_2().child(self.workspace.locale.text("Binary file"))))
                     .when(truncated, |pane| {
-                        pane.child(div().px_2().child("Diff truncated"))
+                        pane.child(div().px_2().child(self.workspace.locale.text("Diff truncated")))
                     })
                     .when(split, |pane| {
                         pane.child(
@@ -224,12 +238,12 @@ impl Desktop {
                                 .flex()
                                 .px_2()
                                 .text_color(rgb(palette.muted))
-                                .child(div().w_1_2().child("Before"))
-                                .child(div().w_1_2().child("After")),
+                                .child(div().w_1_2().child(self.workspace.locale.text("Before")))
+                                .child(div().w_1_2().child(self.workspace.locale.text("After"))),
                         )
                     })
                     .when(count == 0, |pane| {
-                        pane.child(div().px_2().child("No text diff"))
+                        pane.child(div().px_2().child(self.workspace.locale.text("No text diff")))
                     })
                     .child(list),
             )

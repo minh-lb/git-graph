@@ -3,11 +3,13 @@
 import csv
 import re
 import sys
+import unicodedata
 from collections import defaultdict
 
 
 def normalize(text):
-    return re.sub(r"[^a-z0-9]", "", text.lower())
+    folded = unicodedata.normalize("NFKD", text.lower().replace("đ", "d"))
+    return re.sub(r"[^a-z0-9]", "", folded)
 
 
 lines = defaultdict(list)

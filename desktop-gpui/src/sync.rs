@@ -203,7 +203,11 @@ impl Desktop {
             .max_h(gpui::px(130.0))
             .overflow_y_scroll()
             .when(preview.branches().is_empty(), |list| {
-                list.child("No merged local branches with a removed upstream.")
+                list.child(
+                    self.workspace
+                        .locale
+                        .text("No merged local branches with a removed upstream."),
+                )
             });
         for (index, branch) in preview.branches().iter().enumerate() {
             let selected = self.sync.selected.contains(&index);
@@ -235,7 +239,9 @@ impl Desktop {
                 .p_2()
                 .bg(rgb(palette.panel))
                 .child(format!(
-                    "Local branch cleanup · merged into {}",
+                    "{} · {} {}",
+                    self.workspace.locale.text("Local branch cleanup"),
+                    self.workspace.locale.text("merged into"),
                     preview.base()
                 ))
                 .child(list)
@@ -243,32 +249,45 @@ impl Desktop {
                     div()
                         .flex()
                         .gap_2()
-                        .child(button("cleanup-close", "Cancel").on_click(cx.listener(
-                            |view, _, _, cx| {
-                                if !view.busy {
-                                    view.sync.clear_cleanup();
-                                    cx.notify();
-                                }
-                            },
-                        )))
+                        .child(
+                            button("cleanup-close", self.workspace.locale.text("Cancel")).on_click(
+                                cx.listener(|view, _, _, cx| {
+                                    if !view.busy {
+                                        view.sync.clear_cleanup();
+                                        cx.notify();
+                                    }
+                                }),
+                            ),
+                        )
                         .when(count > 0, |row| {
                             if self.sync.confirming {
                                 row.child(
                                     button(
                                         "cleanup-confirm",
-                                        format!("Confirm deletion of {count} local branches"),
+                                        format!(
+                                            "{} ({count})",
+                                            self.workspace.locale.text("Confirm branch deletion")
+                                        ),
                                     )
                                     .on_click(cx.listener(|view, _, _, cx| view.apply_cleanup(cx))),
                                 )
                             } else {
                                 row.child(
-                                    button("cleanup-review", format!("Review {count} selected"))
-                                        .on_click(cx.listener(|view, _, _, cx| {
+                                    button(
+                                        "cleanup-review",
+                                        format!(
+                                            "{} ({count})",
+                                            self.workspace.locale.text("Review selected branches")
+                                        ),
+                                    )
+                                    .on_click(cx.listener(
+                                        |view, _, _, cx| {
                                             if !view.busy {
                                                 view.sync.confirming = true;
                                                 cx.notify();
                                             }
-                                        })),
+                                        },
+                                    )),
                                 )
                             }
                         }),
@@ -287,26 +306,34 @@ impl Desktop {
             .gap_2()
             .px_2()
             .bg(rgb(palette.panel))
-            .child(button("sync-status", "Sync status").on_click(cx.listener(
-                move |view, _, _, cx| {
-                    if !view.busy {
-                        let repo = repo.clone();
-                        view.sync.invalidate(false);
-                        view.work(cx, move |runner| {
-                            repo.sync_status(runner)
-                                .map(|status| Loaded::SyncStatus(Arc::new(status)))
-                        });
-                    }
-                },
-            )))
             .child(
-                button("sync-fetch", "Fetch origin")
+                button("sync-status", self.workspace.locale.text("Sync status")).on_click(
+                    cx.listener(move |view, _, _, cx| {
+                        if !view.busy {
+                            let repo = repo.clone();
+                            view.sync.invalidate(false);
+                            view.work(cx, move |runner| {
+                                repo.sync_status(runner)
+                                    .map(|status| Loaded::SyncStatus(Arc::new(status)))
+                            });
+                        }
+                    }),
+                ),
+            )
+            .child(
+                button("sync-fetch", self.workspace.locale.text("Fetch origin"))
                     .on_click(cx.listener(|view, _, _, cx| view.run_sync(Action::Fetch, cx))),
             );
         if let Some(snapshot) = &self.sync.status {
             let status = snapshot.summary();
-            let upstream = status.upstream.as_deref().unwrap_or("No upstream");
-            let branch = status.branch.as_deref().unwrap_or("Detached HEAD");
+            let upstream = status
+                .upstream
+                .as_deref()
+                .unwrap_or(self.workspace.locale.text("No upstream"));
+            let branch = status
+                .branch
+                .as_deref()
+                .unwrap_or(self.workspace.locale.text("Detached HEAD"));
             let ahead = status.ahead.map_or("—".into(), |n| n.to_string());
             let behind = status.behind.map_or("—".into(), |n| n.to_string());
             bar = bar.child(div().text_color(rgb(palette.muted)).child(format!(
@@ -325,16 +352,20 @@ impl Desktop {
                 .filter(|name| name.starts_with("origin/"))
             {
                 if !status.dirty && !status.upstream_gone {
-                    bar =
-                        bar.child(button("sync-pull", "Pull (FF only)").on_click(
+                    bar = bar.child(
+                        button("sync-pull", self.workspace.locale.text("Pull (FF only)")).on_click(
                             cx.listener(|view, _, _, cx| view.run_sync(Action::Pull, cx)),
-                        ));
+                        ),
+                    );
                 }
                 if !status.upstream_gone {
-                    bar =
-                        bar.child(button("sync-push", format!("Push to {upstream}")).on_click(
-                            cx.listener(|view, _, _, cx| view.run_sync(Action::Push, cx)),
-                        ));
+                    bar = bar.child(
+                        button(
+                            "sync-push",
+                            format!("{} {upstream}", self.workspace.locale.text("Push to")),
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.run_sync(Action::Push, cx))),
+                    );
                 }
             } else if let Some(branch) = status
                 .branch
@@ -342,8 +373,11 @@ impl Desktop {
                 .filter(|_| status.upstream.is_none() && status.tip.is_some())
             {
                 bar = bar.child(
-                    button("sync-publish", format!("Publish origin/{branch}"))
-                        .on_click(cx.listener(|view, _, _, cx| view.run_sync(Action::Publish, cx))),
+                    button(
+                        "sync-publish",
+                        format!("{} origin/{branch}", self.workspace.locale.text("Publish")),
+                    )
+                    .on_click(cx.listener(|view, _, _, cx| view.run_sync(Action::Publish, cx))),
                 );
             }
         }
@@ -355,8 +389,11 @@ impl Desktop {
                 .is_some_and(|status| status.summary().branch.is_some())
         {
             bar = bar.child(
-                button("cleanup-preview", "Preview local cleanup")
-                    .on_click(cx.listener(|view, _, _, cx| view.preview_cleanup(cx))),
+                button(
+                    "cleanup-preview",
+                    self.workspace.locale.text("Preview local cleanup"),
+                )
+                .on_click(cx.listener(|view, _, _, cx| view.preview_cleanup(cx))),
             );
         }
         div()
@@ -364,7 +401,7 @@ impl Desktop {
                 bar.child(
                     div()
                         .text_color(rgb(palette.accent))
-                        .child("Origin fetched"),
+                        .child(self.workspace.locale.text("Origin fetched")),
                 )
             }))
             .children(self.cleanup_panel(cx))

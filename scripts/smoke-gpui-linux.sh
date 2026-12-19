@@ -6,6 +6,12 @@ app=${1:?pass the GPUI executable}
 screenshot=${2:?pass a path for the screenshot}
 theme=${3:-dark}
 journey=${4:-launch}
+locale=en
+ocr_language=eng
+if [[ $journey == vietnamese ]]; then
+    locale=vi
+    ocr_language=eng+vie
+fi
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 case "$theme" in
     dark) color=141920 ;;
@@ -62,7 +68,7 @@ elif [[ $journey == conflict ]]; then
 fi
 
 mkdir -p "$XDG_STATE_HOME/git-graph"
-printf '{"recent":[],"theme":"%s"}\n' "$theme" >"$XDG_STATE_HOME/git-graph/workspace.json"
+printf '{"recent":[],"theme":"%s","locale":"%s"}\n' "$theme" "$locale" >"$XDG_STATE_HOME/git-graph/workspace.json"
 
 "$app" "$repo" >"$work/app.log" 2>&1 &
 pid=$!
@@ -81,7 +87,7 @@ wait_text() {
         kill -0 "$pid" 2>/dev/null || return 1
         if import -window "$window" "$frame" 2>/dev/null &&
             convert "$frame" -colorspace gray -auto-level -resize 200% "$work/ocr.png" &&
-            tesseract "$work/ocr.png" stdout --psm 11 tsv >"$work/ocr.tsv" 2>/dev/null &&
+            tesseract "$work/ocr.png" stdout -l "$ocr_language" --psm 11 tsv >"$work/ocr.tsv" 2>/dev/null &&
             python3 "$script_dir/gpui-smoke-find.py" "$work/ocr.tsv" "$@"; then
             return 0
         fi
@@ -239,6 +245,16 @@ PYTHON
                     review_working_changes
                 elif [[ $journey == conflict ]]; then
                     review_conflict
+                elif [[ $journey == vietnamese ]]; then
+                    wait_text "Thay đổi chưa commit" >/dev/null || fail "Vietnamese Working Changes label was not displayed."
+                    wait_text "Tìm commit" >/dev/null || fail "Vietnamese search label was not displayed."
+                    python3 - "$workspace" <<'PYTHON' || fail "Opening the repository did not preserve Vietnamese."
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as file:
+    assert json.load(file)["locale"] == "vi"
+PYTHON
+                    echo "GPUI restored Vietnamese on startup and displayed translated controls."
                 fi
                 exit 0
             fi

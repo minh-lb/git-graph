@@ -85,15 +85,17 @@ impl Desktop {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .child("Recent repositories");
+            .child(self.workspace.locale.text("Recent repositories"));
         if let Some(warning) = &self.workspace_notice {
             list = list.child(div().text_color(rgb(palette.muted)).child(warning.clone()));
         }
         if self.workspace.entries().is_empty() {
             list = list.child(
-                div()
-                    .text_color(rgb(palette.muted))
-                    .child("Choose a local Git repository to view its history."),
+                div().text_color(rgb(palette.muted)).child(
+                    self.workspace
+                        .locale
+                        .text("Choose a local Git repository to view its history."),
+                ),
             );
         }
         for (index, recent) in self.workspace.entries().iter().enumerate() {
@@ -128,7 +130,9 @@ impl Desktop {
                     .child(
                         button(
                             ("recent-pin", index),
-                            if recent.pinned { "Unpin" } else { "Pin" },
+                            self.workspace
+                                .locale
+                                .text(if recent.pinned { "Unpin" } else { "Pin" }),
                         )
                         .on_click(cx.listener(move |view, _, _, cx| {
                             if !view.busy && view.workspace.toggle_pin(&pin_path) {
@@ -138,15 +142,17 @@ impl Desktop {
                         })),
                     )
                     .child(
-                        button(("recent-forget", index), "Forget").on_click(cx.listener(
-                            move |view, _, _, cx| {
-                                if !view.busy {
-                                    view.workspace.forget(&forget_path);
-                                    view.save_workspace();
-                                    cx.notify();
-                                }
-                            },
-                        )),
+                        button(
+                            ("recent-forget", index),
+                            self.workspace.locale.text("Forget"),
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if !view.busy {
+                                view.workspace.forget(&forget_path);
+                                view.save_workspace();
+                                cx.notify();
+                            }
+                        })),
                     ),
             );
         }

@@ -32,7 +32,10 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         if !self.busy {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("New branch name"));
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(self.workspace.locale.text("New branch name"))
+            });
             self.branch_form = Some(BranchForm::Create {
                 commit,
                 target,
@@ -49,7 +52,10 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         if !self.busy {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("New branch name"));
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(self.workspace.locale.text("New branch name"))
+            });
             self.branch_form = Some(BranchForm::Manage {
                 index,
                 input,
@@ -126,14 +132,16 @@ impl Desktop {
             .gap_2()
             .p_2()
             .bg(rgb(palette.panel))
-            .child(button("branch-form-cancel", "Cancel").on_click(cx.listener(
-                |view, _, _, cx| {
-                    if !view.busy {
-                        view.branch_form = None;
-                        cx.notify();
-                    }
-                },
-            )));
+            .child(
+                button("branch-form-cancel", self.workspace.locale.text("Cancel")).on_click(
+                    cx.listener(|view, _, _, cx| {
+                        if !view.busy {
+                            view.branch_form = None;
+                            cx.notify();
+                        }
+                    }),
+                ),
+            );
         Some(match form {
             BranchForm::Create {
                 commit,
@@ -151,8 +159,11 @@ impl Desktop {
                 )))
                 .child(div().w(gpui::px(220.0)).child(Input::new(input)))
                 .child(
-                    button("create-branch-confirm", "Create branch")
-                        .on_click(cx.listener(|view, _, _, cx| view.change_branch(None, cx))),
+                    button(
+                        "create-branch-confirm",
+                        self.workspace.locale.text("Create branch"),
+                    )
+                    .on_click(cx.listener(|view, _, _, cx| view.change_branch(None, cx))),
                 ),
             BranchForm::Manage {
                 index,
@@ -172,43 +183,48 @@ impl Desktop {
                     panel
                         .child(div().text_color(rgb(palette.accent)).child(label))
                         .child(
-                            button("branch-change-confirm", "Confirm branch change").on_click(
-                                cx.listener(|view, _, _, cx| view.change_branch(None, cx)),
-                            ),
+                            button(
+                                "branch-change-confirm",
+                                self.workspace.locale.text("Confirm branch change"),
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| view.change_branch(None, cx))),
                         )
                 } else {
                     panel
                         .child(format!("Manage {scope} branch · {name}"))
                         .child(div().w(gpui::px(220.0)).child(Input::new(input)))
-                        .child(button("branch-rename", "Rename").on_click(cx.listener(
-                            move |view, _, _, cx| {
-                                if view.busy {
-                                    return;
-                                }
-                                if let Some(BranchForm::Manage { input, confirm, .. }) =
-                                    &mut view.branch_form
-                                {
-                                    let name = input.read(cx).value().to_string();
-                                    if origin {
-                                        *confirm = Some(Change::Rename(name));
-                                        cx.notify();
-                                    } else {
-                                        view.change_branch(Some(Change::Rename(name)), cx);
+                        .child(
+                            button("branch-rename", self.workspace.locale.text("Rename")).on_click(
+                                cx.listener(move |view, _, _, cx| {
+                                    if view.busy {
+                                        return;
                                     }
-                                }
-                            },
-                        )))
-                        .child(button("branch-delete", "Delete…").on_click(cx.listener(
-                            |view, _, _, cx| {
-                                if !view.busy
-                                    && let Some(BranchForm::Manage { confirm, .. }) =
+                                    if let Some(BranchForm::Manage { input, confirm, .. }) =
                                         &mut view.branch_form
-                                {
-                                    *confirm = Some(Change::Delete);
-                                    cx.notify();
-                                }
-                            },
-                        )))
+                                    {
+                                        let name = input.read(cx).value().to_string();
+                                        if origin {
+                                            *confirm = Some(Change::Rename(name));
+                                            cx.notify();
+                                        } else {
+                                            view.change_branch(Some(Change::Rename(name)), cx);
+                                        }
+                                    }
+                                }),
+                            ),
+                        )
+                        .child(
+                            button("branch-delete", self.workspace.locale.text("Delete…"))
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    if !view.busy
+                                        && let Some(BranchForm::Manage { confirm, .. }) =
+                                            &mut view.branch_form
+                                    {
+                                        *confirm = Some(Change::Delete);
+                                        cx.notify();
+                                    }
+                                })),
+                        )
                 }
             }
         })

@@ -117,3 +117,8 @@ bash scripts/package-gpui.sh desktop-gpui/target/release/git-graph-gpui gpui-can
 On Ubuntu packaging also needs `dpkg-dev`. The macOS candidate is ad-hoc
 signed, not notarized; it is intended for development validation, not as a
 Gatekeeper-ready distribution.
+
+The GPUI toolbar's flag opens the English / Tiếng Việt menu. The choice is
+stored locally and applies to the main controls, branch tools, Working
+Changes, search and diff. Repository data and raw Git diagnostics are not
+translated; some detailed status messages still use English.

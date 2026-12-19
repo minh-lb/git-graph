@@ -78,3 +78,18 @@ architecture. It does not measure scroll, diff latency, GPU hardware,
 macOS, or which layer caused a difference. Treat differences within the
 observed capture interval as unresolved; a shared-runner result is not a
 release threshold.
+
+### First native opening result
+
+Ubuntu 24.04 amd64, Xvfb/software graphics, 10 alternating timed trials
+after one warm-up per app. Git Graph v0.4.0 (Tauri) versus GPUI draft
+`c286de1`:
+
+| Package | p50 | p95 | Median capture gap |
+| --- | ---: | ---: | ---: |
+| Tauri v0.4.0 | 1,050.2 ms | 1,112.1 ms | 36.7 ms |
+| GPUI draft | 169.0 ms | 186.6 ms | 23.0 ms |
+
+[Raw samples and calibrated frames](https://github.com/minh-lb/git-graph/actions/runs/50542446494/artifacts/17331913198).
+Both screenshots show the unique “Wide History Ready” subject. This measures
+opening this fixture, not scrolling, diff latency, or macOS performance.

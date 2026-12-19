@@ -28,7 +28,7 @@ use gpui::{
 use gpui_base::input::{InputEvent, Textarea, TextareaState};
 use std::{collections::BTreeSet, sync::Arc};
 
-use workspace::{RefGroup, Theme};
+use workspace::{Locale, RefGroup, Theme};
 
 enum Loaded {
     Repository(Arc<RepositoryView>),
@@ -100,6 +100,7 @@ struct Desktop {
     workspace_file: Option<std::path::PathBuf>,
     workspace_notice: Option<String>,
     showing_recents: bool,
+    language_menu: bool,
 }
 
 impl Desktop {
@@ -317,22 +318,32 @@ impl Desktop {
             ),
         ] {
             summary = summary
-                .child(
-                    div()
-                        .mt_2()
-                        .child(format!("Only in {name} ({})", commits.len())),
-                )
-                .when(commits.is_empty(), |pane| pane.child("No unique commits"))
+                .child(div().mt_2().child(format!(
+                    "{} {name} ({})",
+                    self.workspace.locale.text("Only in"),
+                    commits.len()
+                )))
+                .when(commits.is_empty(), |pane| {
+                    pane.child(self.workspace.locale.text("No unique commits"))
+                })
                 .children(
                     commits
                         .iter()
                         .map(|commit| div().px_2().truncate().child(commit.subject.clone())),
                 )
-                .when(more, |pane| pane.child("Commit list truncated"));
+                .when(more, |pane| {
+                    pane.child(self.workspace.locale.text("Commit list truncated"))
+                });
         }
         summary = summary
-            .child(div().mt_2().child("Changed files since merge base"))
-            .when(data.files.is_empty(), |pane| pane.child("No changed files"));
+            .child(
+                div()
+                    .mt_2()
+                    .child(self.workspace.locale.text("Changed files since merge base")),
+            )
+            .when(data.files.is_empty(), |pane| {
+                pane.child(self.workspace.locale.text("No changed files"))
+            });
         for (index, file) in data.files.iter().enumerate() {
             let (comparison, repo, path) = (comparison.clone(), repo.clone(), file.path.clone());
             summary = summary.child(
@@ -349,7 +360,7 @@ impl Desktop {
             );
         }
         summary.when(data.files_truncated, |pane| {
-            pane.child("File list truncated")
+            pane.child(self.workspace.locale.text("File list truncated"))
         })
     }
 
@@ -447,7 +458,7 @@ impl Desktop {
     fn working_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.workspace.theme.palette();
         let status = div().flex().items_center().gap_2().child(
-            button("working", "Working Changes")
+            button("working", self.workspace.locale.text("Working Changes"))
                 .on_click(cx.listener(|view, _, _, cx| view.load_working(cx))),
         );
         let Some(tree) = self.working.clone() else {
@@ -458,7 +469,7 @@ impl Desktop {
             .max_h(px(150.0))
             .overflow_y_scroll()
             .when(tree.view().entries.is_empty(), |list| {
-                list.child("No working changes")
+                list.child(self.workspace.locale.text("No working changes"))
             });
         for entry in &tree.view().entries {
             let (id, path, side, tree) = (entry.id, entry.path.clone(), entry.side, tree.clone());
@@ -471,7 +482,11 @@ impl Desktop {
             entries = entries.child(
                 button(
                     ("work-file", id),
-                    format!("{group} · {}  {path}", entry.status),
+                    format!(
+                        "{} · {}  {path}",
+                        self.workspace.locale.text(group),
+                        entry.status
+                    ),
                 )
                 .on_click(cx.listener(move |view, _, _, cx| {
                     if view.busy {
@@ -500,8 +515,8 @@ impl Desktop {
             .flex_col()
             .bg(rgb(palette.panel))
             .p_2()
-            .child(
-                status.child(button("working-close", "Close").on_click(cx.listener(
+            .child(status.child(
+                button("working-close", self.workspace.locale.text("Close")).on_click(cx.listener(
                     |view, _, _, cx| {
                         if !view.busy {
                             view.working = None;
@@ -509,8 +524,8 @@ impl Desktop {
                             cx.notify();
                         }
                     },
-                ))),
-            )
+                )),
+            ))
             .child(entries);
         let conflicts = tree
             .view()
@@ -555,7 +570,7 @@ impl Desktop {
             }
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
-                    .placeholder("Commit message")
+                    .placeholder(self.workspace.locale.text("Commit message"))
                     .default_value(saved)
             });
             self.commit_observer = Some(cx.subscribe(&input, move |view, input, event, cx| {
@@ -600,18 +615,25 @@ impl Desktop {
                     .items_center()
                     .gap_2()
                     .child(if enabled {
-                        button("commit-staged", "Commit staged changes")
-                            .on_click(cx.listener(|view, _, _, cx| view.commit_staged(cx)))
+                        button(
+                            "commit-staged",
+                            self.workspace.locale.text("Commit staged changes"),
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.commit_staged(cx)))
                     } else {
                         div()
                             .id("commit-disabled")
                             .text_color(rgb(palette.muted))
                             .px_2()
                             .py_1()
-                            .child("Commit staged changes")
+                            .child(self.workspace.locale.text("Commit staged changes"))
                     })
                     .when(message.len() > 64 * 1024, |row| {
-                        row.child("Commit message must be at most 64 KiB.")
+                        row.child(
+                            self.workspace
+                                .locale
+                                .text("Commit message must be at most 64 KiB."),
+                        )
                     }),
             );
         if let Some(warning) = &self.draft_warning {
@@ -631,11 +653,12 @@ impl Desktop {
         self.busy = true;
         self.error = None;
         cx.notify();
+        let locale = self.workspace.locale;
         let response = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Open a Git repository".into()),
+            prompt: Some(locale.text("Open a Git repository").into()),
         });
         cx.spawn(async move |this, cx| {
             let chosen = response.await;
@@ -746,16 +769,19 @@ impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = self.workspace.theme.palette();
         let light = self.workspace.theme == Theme::Light;
-        let theme_hint = if light {
+        let theme_hint = self.workspace.locale.text(if light {
             "Switch to dark mode"
         } else {
             "Switch to light mode"
-        };
-        let sidebar_hint = if self.workspace.sidebar.visible {
-            "Hide branch sidebar"
-        } else {
-            "Show branch sidebar"
-        };
+        });
+        let sidebar_hint = self
+            .workspace
+            .locale
+            .text(if self.workspace.sidebar.visible {
+                "Hide branch sidebar"
+            } else {
+                "Show branch sidebar"
+            });
         let title = launch::title(self.repository.as_ref().map(|repo| repo.path()));
         if title != self.window_title {
             window.set_window_title(&title);
@@ -811,7 +837,7 @@ impl Render for Desktop {
                     .child(
                         button("theme-switch", if light { "☾" } else { "☀" })
                             .role(gpui::Role::Switch)
-                            .aria_label("Light mode")
+                            .aria_label(self.workspace.locale.text("Light mode"))
                             .aria_toggled(if light {
                                 gpui::Toggled::True
                             } else {
@@ -824,6 +850,15 @@ impl Render for Desktop {
                                 view.workspace.theme = view.workspace.theme.toggle();
                                 view.apply_input_theme(cx);
                                 view.save_workspace();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        button("language", self.workspace.locale.flag())
+                            .aria_label(self.workspace.locale.text("Language"))
+                            .aria_expanded(self.language_menu)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.language_menu = !view.language_menu;
                                 cx.notify();
                             })),
                     )
@@ -850,18 +885,18 @@ impl Render for Desktop {
                         )
                     })
                     .child(
-                        button("open", "Open Repository…")
+                        button("open", self.workspace.locale.text("Open Repository…"))
                             .on_click(cx.listener(|view, _, _, cx| view.open(cx))),
                     )
                     .when(self.repository.is_some(), |bar| {
                         bar.child(
                             button(
                                 "recent-repositories-toggle",
-                                if self.showing_recents {
+                                self.workspace.locale.text(if self.showing_recents {
                                     "Back to history"
                                 } else {
                                     "Recent"
-                                },
+                                }),
                             )
                             .on_click(cx.listener(|view, _, _, cx| {
                                 if !view.busy {
@@ -876,17 +911,53 @@ impl Render for Desktop {
                             && !self.showing_recents
                             && !matches!(self.comparison, CompareMode::Results(_)),
                         |bar| {
-                            bar.child(button("find-commits", "Find commits").on_click(
-                                cx.listener(|view, _, window, cx| view.open_search(window, cx)),
-                            ))
+                            bar.child(
+                                button("find-commits", self.workspace.locale.text("Find commits"))
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.open_search(window, cx)
+                                    })),
+                            )
                         },
                     )
-                    .child(if self.busy {
+                    .child(self.workspace.locale.text(if self.busy {
                         "Loading…"
                     } else {
                         "GPUI development build"
-                    }),
+                    })),
             );
+        if self.language_menu {
+            layout = layout.child(
+                div().flex().p_1().bg(rgb(palette.panel)).child(
+                    div()
+                        .id("language-menu")
+                        .role(gpui::Role::Menu)
+                        .flex()
+                        .gap_2()
+                        .children(Locale::ALL.into_iter().enumerate().map(|(index, locale)| {
+                            let selected = locale == self.workspace.locale;
+                            button(
+                                ("language-choice", index),
+                                format!(
+                                    "{} {}{}",
+                                    locale.flag(),
+                                    locale.name(),
+                                    if selected { " ✓" } else { "" }
+                                ),
+                            )
+                            .role(gpui::Role::MenuItem)
+                            .aria_selected(selected)
+                            .on_click(cx.listener(
+                                move |view, _, _, cx| {
+                                    view.workspace.locale = locale;
+                                    view.language_menu = false;
+                                    view.save_workspace();
+                                    cx.notify();
+                                },
+                            ))
+                        })),
+                ),
+            );
+        }
         if let Some(notice) = &self.notice {
             layout = layout.child(
                 div()
@@ -926,24 +997,26 @@ impl Render for Desktop {
                     .text_color(rgb(palette.accent))
                     .child(format!("HEAD · {}", repo.view.head)),
             )
-            .child(button("all", "All branches").on_click(cx.listener({
-                let repo = repo.clone();
-                move |view, _, _, cx| {
+            .child(
+                button("all", self.workspace.locale.text("All branches")).on_click(cx.listener({
                     let repo = repo.clone();
-                    view.work(cx, move |runner| {
-                        repo.branch(runner, None)
-                            .map(|repo| Loaded::Repository(Arc::new(repo)))
-                    });
-                }
-            })))
+                    move |view, _, _, cx| {
+                        let repo = repo.clone();
+                        view.work(cx, move |runner| {
+                            repo.branch(runner, None)
+                                .map(|repo| Loaded::Repository(Arc::new(repo)))
+                        });
+                    }
+                })),
+            )
             .child(
                 button(
                     "origin",
-                    if repo.view.include_origin {
+                    self.workspace.locale.text(if repo.view.include_origin {
                         "Hide origin"
                     } else {
                         "Include origin"
-                    },
+                    }),
                 )
                 .on_click(cx.listener({
                     let repo = repo.clone();
@@ -960,11 +1033,11 @@ impl Render for Desktop {
         sidebar = sidebar.child(
             button(
                 "compare-mode",
-                if comparing {
+                self.workspace.locale.text(if comparing {
                     "Close comparison"
                 } else {
                     "Compare branches"
-                },
+                }),
             )
             .on_click(cx.listener(|view, _, _, cx| {
                 if !view.busy {
@@ -984,7 +1057,7 @@ impl Render for Desktop {
                 sidebar = sidebar.child(
                     div()
                         .text_color(rgb(palette.accent))
-                        .child("Select the base branch"),
+                        .child(self.workspace.locale.text("Select the base branch")),
                 )
             }
             CompareMode::PickTarget(index) => {
@@ -1010,11 +1083,11 @@ impl Render for Desktop {
                     format!(
                         "{} {} ({count})",
                         if expanded { "▾" } else { "▸" },
-                        group.title()
+                        self.workspace.locale.text(group.title())
                     ),
                 )
                 .aria_expanded(expanded)
-                .aria_label(group.title())
+                .aria_label(self.workspace.locale.text(group.title()))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.workspace.sidebar.toggle(group);
                     view.save_workspace();
@@ -1053,31 +1126,45 @@ impl Render for Desktop {
                 .get(index)
                 .is_some_and(|reference| reference.kind != "tag")
         }) {
-            sidebar = sidebar.child(button("manage-branch", "Manage selected branch…").on_click(
-                cx.listener(move |view, _, window, cx| view.manage_branch_form(index, window, cx)),
-            ));
+            sidebar = sidebar.child(
+                button(
+                    "manage-branch",
+                    self.workspace.locale.text("Manage selected branch…"),
+                )
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.manage_branch_form(index, window, cx)
+                })),
+            );
         }
-        sidebar = sidebar.child(button("reload", "Refresh history").on_click(cx.listener({
-            let repo = repo.clone();
-            move |view, _, _, cx| {
-                let repo = repo.clone();
-                view.work(cx, move |runner| {
-                    repo.reload(runner)
-                        .map(|repo| Loaded::Repository(Arc::new(repo)))
-                });
-            }
-        })));
-        if repo.view.can_load_older {
-            sidebar = sidebar.child(button("older", "Load older commits").on_click(cx.listener({
-                let repo = repo.clone();
-                move |view, _, _, cx| {
+        sidebar = sidebar.child(
+            button("reload", self.workspace.locale.text("Refresh history")).on_click(cx.listener(
+                {
                     let repo = repo.clone();
-                    view.work(cx, move |runner| {
-                        repo.older(runner)
-                            .map(|repo| Loaded::Repository(Arc::new(repo)))
-                    });
-                }
-            })));
+                    move |view, _, _, cx| {
+                        let repo = repo.clone();
+                        view.work(cx, move |runner| {
+                            repo.reload(runner)
+                                .map(|repo| Loaded::Repository(Arc::new(repo)))
+                        });
+                    }
+                },
+            )),
+        );
+        if repo.view.can_load_older {
+            sidebar = sidebar.child(
+                button("older", self.workspace.locale.text("Load older commits")).on_click(
+                    cx.listener({
+                        let repo = repo.clone();
+                        move |view, _, _, cx| {
+                            let repo = repo.clone();
+                            view.work(cx, move |runner| {
+                                repo.older(runner)
+                                    .map(|repo| Loaded::Repository(Arc::new(repo)))
+                            });
+                        }
+                    }),
+                ),
+            );
         }
         let width = repo.view.lanes.max(1) as f32 * 14.0 + 8.0;
         let list = uniform_list(
@@ -1184,11 +1271,11 @@ impl Render for Desktop {
                         .into_iter()
                         .map(|(element, label, target)| {
                             let id = id.clone();
-                            button(element, label).on_click(cx.listener(
-                                move |view, _, window, cx| {
+                            button(element, self.workspace.locale.text(label)).on_click(
+                                cx.listener(move |view, _, window, cx| {
                                     view.create_branch_form(id.clone(), target, window, cx);
-                                },
-                            ))
+                                }),
+                            )
                         }),
                     ),
                 );

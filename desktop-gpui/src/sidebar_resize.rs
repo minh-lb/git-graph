@@ -83,7 +83,7 @@ impl Desktop {
             .track_focus(&focus)
             .tab_index(0)
             .role(Role::Splitter)
-            .aria_label("Resize branch sidebar")
+            .aria_label(self.workspace.locale.text("Resize branch sidebar"))
             .aria_orientation(Orientation::Vertical)
             .aria_numeric_value(f64::from(width))
             .aria_min_numeric_value(f64::from(minimum))
