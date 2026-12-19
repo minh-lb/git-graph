@@ -95,3 +95,49 @@ fn working_tree_review_never_stages_a_changed_preview() {
         .unwrap();
     assert!(repo.working(&runner).unwrap().view().can_commit);
 }
+
+#[test]
+fn working_tree_selected_patch_rows_leave_other_changes_unstaged() {
+    use git_graph::git::working::Side;
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "user.email", "fixture@example.invalid"]);
+    std::fs::write(dir.join("config.txt"), "base\n").unwrap();
+    git(dir, &["add", "config.txt"]);
+    git(dir, &["commit", "-qm", "initial"]);
+    std::fs::write(dir.join("config.txt"), "base\nkeep\nlater\n").unwrap();
+
+    let runner = GitRunner::resolve_desktop().unwrap();
+    let repo = RepositoryView::open(&runner, dir).unwrap();
+    let tree = repo.working(&runner).unwrap();
+    let id = tree.view().entries[0].id;
+    let diff = tree.diff(&runner, id).unwrap();
+    let lines: Vec<_> = diff.selectable_lines().collect();
+    assert_eq!(
+        lines
+            .iter()
+            .map(|&i| diff.text.split_terminator('\n').nth(i).unwrap())
+            .collect::<Vec<_>>(),
+        ["+keep", "+later"]
+    );
+    tree.stage(&runner, id, &diff.version, Some(&lines[..1]))
+        .unwrap();
+
+    let tree = repo.working(&runner).unwrap();
+    let entry = tree
+        .view()
+        .entries
+        .iter()
+        .find(|entry| entry.side == Side::Staged)
+        .unwrap();
+    let diff = tree.diff(&runner, entry.id).unwrap();
+    assert!(diff.text.contains("+keep"));
+    assert!(!diff.text.contains("+later"));
+    let rows = diff.selectable_lines().collect::<Vec<_>>();
+    tree.unstage(&runner, entry.id, &diff.version, Some(&rows))
+        .unwrap();
+    assert!(!repo.working(&runner).unwrap().view().can_commit);
+}

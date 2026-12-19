@@ -67,6 +67,19 @@ pub struct WorkingDiff {
     pub version: String,
 }
 
+impl WorkingDiff {
+    /// Raw patch row indices for interactive partial staging. A supported
+    /// patch has exactly four file header rows before the first hunk.
+    pub fn selectable_lines(&self) -> impl Iterator<Item = usize> + '_ {
+        self.text
+            .split_terminator('\n')
+            .enumerate()
+            .skip(4)
+            .filter(|(_, line)| self.partial && line.starts_with(['+', '-']))
+            .map(|(index, _)| index)
+    }
+}
+
 pub struct WorkingTree {
     root: PathBuf,
     git_dir: PathBuf,

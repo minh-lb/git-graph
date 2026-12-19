@@ -7,10 +7,10 @@ use git_graph::{
     },
 };
 use gpui::{
-    App, Bounds, Context, Div, PathPromptOptions, Window, WindowBounds, WindowOptions, canvas, div,
-    fill, point, prelude::*, px, rgb, size, uniform_list,
+    App, Bounds, Context, Div, ListHorizontalSizingBehavior, PathPromptOptions, Window,
+    WindowBounds, WindowOptions, canvas, div, fill, point, prelude::*, px, rgb, size, uniform_list,
 };
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 const PANEL: u32 = 0x1b2028;
 const ACCENT: u32 = 0x8bdbc7;
@@ -31,6 +31,10 @@ struct WorkingPreview {
     side: Side,
     path: String,
     diff: WorkingDiff,
+    rows: Vec<String>,
+    widest_row: Option<usize>,
+    selectable: BTreeSet<usize>,
+    selected: BTreeSet<usize>,
 }
 
 #[derive(Default)]
@@ -113,7 +117,7 @@ impl Desktop {
         }
     }
 
-    fn apply_working(&mut self, cx: &mut Context<Self>) {
+    fn apply_working(&mut self, partial: bool, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -126,10 +130,23 @@ impl Desktop {
         };
         self.working = None;
         self.work(cx, move |runner| {
+            let selected = partial.then(|| preview.selected.into_iter().collect::<Vec<_>>());
             match preview.side {
-                Side::Staged => tree.unstage(runner, preview.id, &preview.diff.version, None)?,
+                Side::Staged => {
+                    tree.unstage(
+                        runner,
+                        preview.id,
+                        &preview.diff.version,
+                        selected.as_deref(),
+                    )?;
+                }
                 Side::Unstaged | Side::Untracked => {
-                    tree.stage(runner, preview.id, &preview.diff.version, None)?;
+                    tree.stage(
+                        runner,
+                        preview.id,
+                        &preview.diff.version,
+                        selected.as_deref(),
+                    )?;
                 }
                 Side::Conflict => {
                     return Err(git_graph::error::Error::CorruptData(
@@ -177,10 +194,24 @@ impl Desktop {
                     let (tree, path) = (tree.clone(), path.clone());
                     view.work(cx, move |runner| {
                         tree.diff(runner, id).map(|diff| {
+                            let rows: Vec<_> = diff
+                                .text
+                                .split_terminator('\n')
+                                .map(str::to_owned)
+                                .collect();
+                            let widest_row = rows
+                                .iter()
+                                .enumerate()
+                                .max_by_key(|(_, line)| line.chars().count())
+                                .map(|(index, _)| index);
                             Loaded::WorkingPatch(WorkingPreview {
                                 id,
                                 side,
                                 path,
+                                rows,
+                                widest_row,
+                                selectable: diff.selectable_lines().collect(),
+                                selected: BTreeSet::new(),
                                 diff,
                             })
                         })
@@ -218,19 +249,70 @@ impl Desktop {
                                 "Stage file"
                             },
                         )
-                        .on_click(cx.listener(|view, _, _, cx| view.apply_working(cx))),
+                        .on_click(cx.listener(|view, _, _, cx| view.apply_working(false, cx))),
                     )
                 })
+                .when(!preview.selected.is_empty(), |panel| {
+                    let verb = if preview.side == Side::Staged {
+                        "Unstage"
+                    } else {
+                        "Stage"
+                    };
+                    panel.child(
+                        button(
+                            "working-apply-lines",
+                            format!("{verb} selected lines ({})", preview.selected.len()),
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.apply_working(true, cx))),
+                    )
+                })
+                .when(preview.diff.truncated, |panel| {
+                    panel.child("Diff truncated")
+                })
                 .child(
-                    div()
-                        .id("working-diff")
-                        .overflow_y_scroll()
-                        .max_h(px(150.0))
-                        .when(preview.diff.binary, |patch| patch.child("Binary file"))
-                        .when(preview.diff.truncated, |patch| {
-                            patch.child("Diff truncated")
-                        })
-                        .child(preview.diff.text.clone()),
+                    uniform_list(
+                        "working-diff",
+                        preview.rows.len(),
+                        cx.processor(|view, range: std::ops::Range<usize>, _, cx| {
+                            let Some(preview) = &view.working_patch else {
+                                return Vec::new();
+                            };
+                            range
+                                .filter_map(|index| {
+                                    let text = preview.rows.get(index)?.clone();
+                                    let selected = preview.selected.contains(&index);
+                                    let row = div()
+                                        .id(("work-diff-line", index))
+                                        .h(px(22.0))
+                                        .px_1()
+                                        .whitespace_nowrap()
+                                        .child(text);
+                                    Some(row.when(preview.selectable.contains(&index), |row| {
+                                        row.cursor_pointer()
+                                            .when(selected, |row| row.bg(rgb(0x23443f)))
+                                            .hover(|row| row.text_color(rgb(ACCENT)))
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                if let Some(preview) = &mut view.working_patch {
+                                                    if !preview.selected.remove(&index) {
+                                                        preview.selected.insert(index);
+                                                    }
+                                                    cx.notify();
+                                                }
+                                            }))
+                                    }))
+                                })
+                                .collect::<Vec<_>>()
+                        }),
+                    )
+                    .with_width_from_item(preview.widest_row)
+                    .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+                    .font_family(if cfg!(target_os = "macos") {
+                        "Menlo"
+                    } else {
+                        "monospace"
+                    })
+                    .w_full()
+                    .h(px(150.0)),
                 );
         }
         panel
