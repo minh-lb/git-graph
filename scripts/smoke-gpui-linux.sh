@@ -116,6 +116,15 @@ PYTHON
     xdotool key Escape
     wait_text "Working Changes" >/dev/null || fail "Escape did not dismiss the diff."
     echo "GPUI switched diff modes, staged only the selected line, and dismissed the diff with Escape."
+
+    xdotool key ctrl+f
+    wait_text "Loaded commits" >/dev/null || fail "Ctrl+F did not open native commit search."
+    xdotool type --clearmodifiers 'Fixture commit 4'
+    wait_text "1 match" >/dev/null || fail "The fixture commit was not found."
+    xdotool key Return
+    wait_text "New local branch" >/dev/null || fail "Enter did not open the matched commit details."
+    cp "$frame" "$prefix-search.png"
+    echo "GPUI found the fixture commit using Ctrl+F and opened its details using Enter."
 }
 
 deadline=$((SECONDS + 30))

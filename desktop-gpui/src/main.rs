@@ -5,6 +5,8 @@ mod diff_rows;
 mod drafts;
 mod launch;
 mod recents;
+mod search;
+mod search_panel;
 mod sync;
 mod workspace;
 
@@ -75,7 +77,9 @@ struct Desktop {
     selected: Option<(String, Detail)>,
     patch: Option<(String, Patch, diff_rows::DiffRows)>,
     diff_focus: Option<gpui::FocusHandle>,
+    root_focus: Option<gpui::FocusHandle>,
     history_scroll: gpui::UniformListScrollHandle,
+    search: Option<search_panel::SearchPanel>,
     working: Option<Arc<WorkingTree>>,
     working_patch: Option<WorkingPreview>,
     comparison: CompareMode,
@@ -113,6 +117,7 @@ impl Desktop {
 
     fn finish(&mut self, result: Result<Loaded, String>, cx: &mut Context<Self>) {
         self.busy = false;
+        let previous_repository = self.repository.clone();
         match result {
             Ok(Loaded::Repository(repository)) => {
                 let changed_repository = self.repository.as_ref().is_none_or(|previous| {
@@ -122,6 +127,7 @@ impl Desktop {
                 self.sync.invalidate(changed_repository);
                 if changed_repository {
                     self.history_scroll = gpui::UniformListScrollHandle::default();
+                    self.search = None;
                     self.commit_message = None;
                     self.commit_observer = None;
                     self.draft_warning = None;
@@ -211,6 +217,13 @@ impl Desktop {
                 }
             }
             Err(error) => self.error = Some(error),
+        }
+        if let Some(repo) = &self.repository
+            && !previous_repository
+                .as_ref()
+                .is_some_and(|old| Arc::ptr_eq(old, repo))
+        {
+            self.refresh_search(cx);
         }
         cx.notify();
     }
@@ -711,9 +724,29 @@ impl Render for Desktop {
         if self.patch.is_some() || self.working_patch.is_some() {
             return self.diff_panel(window, cx);
         }
-        self.diff_focus = None;
+        let restore_root_focus = self.diff_focus.take().is_some();
+        let root_focus = self.root_focus.get_or_insert_with(|| {
+            let handle = cx.focus_handle();
+            handle.focus(window, cx);
+            handle
+        });
+        if restore_root_focus {
+            root_focus.focus(window, cx);
+        }
         let mut layout = div()
+            .track_focus(root_focus)
             .size_full()
+            .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if key.key == "f"
+                    && !key.modifiers.alt
+                    && (key.modifiers.control
+                        || (cfg!(target_os = "macos") && key.modifiers.platform))
+                {
+                    view.open_search(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .flex()
             .flex_col()
             .bg(rgb(palette.background))
@@ -788,6 +821,16 @@ impl Render for Desktop {
                             })),
                         )
                     })
+                    .when(
+                        self.repository.is_some()
+                            && !self.showing_recents
+                            && !matches!(self.comparison, CompareMode::Results(_)),
+                        |bar| {
+                            bar.child(button("find-commits", "Find commits").on_click(
+                                cx.listener(|view, _, window, cx| view.open_search(window, cx)),
+                            ))
+                        },
+                    )
                     .child(if self.busy {
                         "Loading…"
                     } else {
@@ -1010,6 +1053,13 @@ impl Render for Desktop {
                                 .cursor_pointer()
                                 .hover(|row| row.bg(rgb(palette.panel)))
                                 .when(active, |row| row.bg(rgb(palette.selection)))
+                                .when(
+                                    !active
+                                        && view.search.as_ref().is_some_and(|panel| {
+                                            panel.hits.binary_search(&index).is_ok()
+                                        }),
+                                    |row| row.text_color(rgb(palette.accent)),
+                                )
                                 .child(
                                     div()
                                         .flex_1()
@@ -1031,11 +1081,7 @@ impl Render for Desktop {
                                         .child(commit.date.clone()),
                                 )
                                 .on_click(cx.listener(move |view, _, _, cx| {
-                                    let (repo, id) = (repo.clone(), id.clone());
-                                    view.work(cx, move |runner| {
-                                        repo.detail(runner, &id)
-                                            .map(|detail| Loaded::Commit(id, detail))
-                                    });
+                                    view.load_commit(repo.clone(), id.clone(), cx);
                                 }));
                         } else {
                             item = item.child(
@@ -1058,6 +1104,7 @@ impl Render for Desktop {
             .h_full()
             .flex()
             .flex_col()
+            .children(self.search_panel(cx))
             .child(self.working_panel(window, cx))
             .child(list);
         if let (Some((id, detail)), Some(repo)) = (&self.selected, &self.repository) {
