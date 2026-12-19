@@ -6,6 +6,7 @@ mod drafts;
 mod history_layout;
 mod launch;
 mod recents;
+mod ref_search;
 mod search;
 mod search_panel;
 mod sidebar_resize;
@@ -87,6 +88,7 @@ struct Desktop {
     history_horizontal: gpui::ScrollHandle,
     history_detail_row: Option<usize>,
     search: Option<search_panel::SearchPanel>,
+    ref_search: Option<branches::RefSearch>,
     working: Option<Arc<WorkingTree>>,
     working_patch: Option<WorkingPreview>,
     comparison: CompareMode,
@@ -138,6 +140,7 @@ impl Desktop {
                     self.history_horizontal = gpui::ScrollHandle::new();
                     self.history_detail_row = None;
                     self.search = None;
+                    self.ref_search = None;
                     self.commit_message = None;
                     self.commit_observer = None;
                     self.draft_warning = None;
@@ -1034,6 +1037,9 @@ impl Render for Desktop {
                     }
                 })),
             );
+        sidebar = sidebar.child(self.ref_search_control(cx));
+        let ref_query = self.ref_query(cx);
+        let filtering_refs = !ref_query.is_empty();
         let comparing = !matches!(self.comparison, CompareMode::Off);
         sidebar = sidebar.child(
             button(
@@ -1079,28 +1085,38 @@ impl Render for Desktop {
                 .refs
                 .iter()
                 .enumerate()
-                .filter(|(_, item)| item.kind == group.kind());
+                .filter(|(_, item)| item.kind == group.kind())
+                .filter(|(_, item)| ref_search::matches(&item.name, &ref_query));
             let count = items.clone().count();
             let expanded = self.workspace.sidebar.is_open(group);
-            sidebar = sidebar.child(
-                button(
-                    ("ref-group", group as usize),
-                    format!(
-                        "{} {} ({count})",
-                        if expanded { "▾" } else { "▸" },
-                        self.workspace.locale.text(group.title())
-                    ),
-                )
-                .aria_expanded(expanded)
-                .aria_label(self.workspace.locale.text(group.title()))
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.workspace.sidebar.toggle(group);
-                    view.save_workspace();
-                    cx.notify();
-                })),
-            );
-            if !expanded {
-                continue;
+            if filtering_refs {
+                if count == 0 {
+                    continue;
+                }
+                sidebar = sidebar.child(div().px_2().text_color(rgb(palette.muted)).child(
+                    format!("{} ({count})", self.workspace.locale.text(group.title())),
+                ));
+            } else {
+                sidebar = sidebar.child(
+                    button(
+                        ("ref-group", group as usize),
+                        format!(
+                            "{} {} ({count})",
+                            if expanded { "▾" } else { "▸" },
+                            self.workspace.locale.text(group.title())
+                        ),
+                    )
+                    .aria_expanded(expanded)
+                    .aria_label(self.workspace.locale.text(group.title()))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.workspace.sidebar.toggle(group);
+                        view.save_workspace();
+                        cx.notify();
+                    })),
+                );
+                if !expanded {
+                    continue;
+                }
             }
             for (index, reference) in items {
                 if reference.kind == "tag" {
@@ -1124,6 +1140,20 @@ impl Render for Desktop {
                         })),
                 );
             }
+        }
+        if filtering_refs
+            && !repo
+                .view
+                .refs
+                .iter()
+                .any(|item| ref_search::matches(&item.name, &ref_query))
+        {
+            sidebar = sidebar.child(
+                div()
+                    .px_2()
+                    .text_color(rgb(palette.muted))
+                    .child(self.workspace.locale.text("No matching refs")),
+            );
         }
         if let Some(index) = repo.selected_branch().filter(|&index| {
             repo.view

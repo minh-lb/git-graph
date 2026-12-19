@@ -95,6 +95,13 @@ The start screen lists recently opened repositories. Pin a repository to keep it
 
 Switch between light and dark using the sun/moon icon. The branch sidebar can be hidden from the toolbar, and each Local, Origin, and Tags group can collapse independently without changing the active branch filter. These preferences persist on the device.
 
+### Search branches and tags in GPUI
+
+Use **Find branches or tags** in the sidebar to filter the loaded Local, Origin
+and Tags lists without changing the graph. This search does not fetch. Press
+Enter when exactly one branch matches to select it; tags are listed without
+changing graph scope. Escape clears the filter and restores the collapsed groups.
+
 ### GPUI installer candidates
 
 The **Package GPUI candidates** pull-request workflow builds independent

@@ -197,6 +197,30 @@ PYTHON
         sleep 0.2
     done
     echo "GPUI dragged the sidebar wider, persisted the width, and reset it with Home."
+
+    click_text "Find branches or tags"
+    xdotool type --clearmodifiers 'missing-ref'
+    wait_text "No matching refs" >/dev/null || fail "Ref search did not show its empty state."
+    wait_text "Fixture commit 12" >/dev/null || fail "Typing a ref query changed the visible graph."
+    xdotool key Escape
+    click_text "Find branches or tags"
+    xdotool type --clearmodifiers 'TOPIC'
+    wait_text "Local branches" >/dev/null || fail "Case-insensitive ref search did not find the matching branch."
+    xdotool key Return
+    local branch_until=$((SECONDS + 15))
+    while ! python3 - "$workspace" <<'PYTHON_BRANCH'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as file:
+    sys.exit(0 if json.load(file)["recent"][0]["branch"] == ["branch", "topic"] else 1)
+PYTHON_BRANCH
+    do
+        (( SECONDS < branch_until )) || fail "Enter did not select the only matching branch."
+        sleep 0.2
+    done
+    wait_text "Fixture commit 8" >/dev/null || fail "The graph did not switch to the topic branch."
+    cp "$frame" "$prefix-ref-search.png"
+    echo "GPUI filtered refs without altering history until Enter selected the matching branch."
 }
 
 review_conflict() {

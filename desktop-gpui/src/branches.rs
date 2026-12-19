@@ -1,8 +1,91 @@
 use git_graph::{desktop::BranchEdit, git::branches::BranchTarget};
-use gpui::{Context, Entity, IntoElement, Window, div, prelude::*, rgb};
-use gpui_base::input::{Input, InputState};
+use gpui::{Context, Entity, IntoElement, Subscription, Window, div, prelude::*, rgb};
+use gpui_base::input::{Input, InputEvent, InputState};
 
-use super::{Desktop, Loaded, button};
+use super::{Desktop, Loaded, button, ref_search, search};
+
+pub(super) struct RefSearch {
+    input: Entity<InputState>,
+    _observer: Subscription,
+}
+
+impl Desktop {
+    pub(super) fn ref_query(&self, cx: &Context<Self>) -> String {
+        self.ref_search.as_ref().map_or_else(String::new, |panel| {
+            search::normalize(panel.input.read(cx).value().as_ref())
+        })
+    }
+
+    fn open_ref_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let locale = self.workspace.locale;
+        let panel = self.ref_search.get_or_insert_with(|| {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(locale.text("Branch or tag name"))
+            });
+            let observer = cx.subscribe(&input, |view, _, event, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => {
+                    if let Some(repo) = view.repository.clone() {
+                        let refs = repo
+                            .view
+                            .refs
+                            .iter()
+                            .enumerate()
+                            .map(|(index, item)| (index, item.kind, item.name.as_str()));
+                        if let Some(index) = ref_search::single_branch(refs, &view.ref_query(cx)) {
+                            view.select_branch(repo, index, cx);
+                        }
+                    }
+                }
+                _ => (),
+            });
+            RefSearch {
+                input,
+                _observer: observer,
+            }
+        });
+        panel.input.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(super) fn ref_search_control(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let locale = self.workspace.locale;
+        if let Some(panel) = &self.ref_search {
+            div()
+                .id("filter-refs")
+                .flex()
+                .gap_1()
+                .items_center()
+                .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        view.ref_search = None;
+                        if let Some(focus) = &view.root_focus {
+                            focus.focus(window, cx);
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
+                .child(div().flex_1().min_w_0().child(Input::new(&panel.input)))
+                .child(
+                    button("clear-ref-filter", "×")
+                        .aria_label(locale.text("Clear ref filter"))
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.ref_search = None;
+                            if let Some(focus) = &view.root_focus {
+                                focus.focus(window, cx);
+                            }
+                            cx.notify();
+                        })),
+                )
+                .into_any_element()
+        } else {
+            button("find-refs", locale.text("Find branches or tags"))
+                .on_click(cx.listener(|view, _, window, cx| view.open_ref_search(window, cx)))
+                .into_any_element()
+        }
+    }
+}
 
 pub(super) enum BranchForm {
     Create {
