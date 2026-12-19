@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Build disposable PR installer candidates; this script does not publish.
+set -euo pipefail
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+binary=$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "${1:?pass a native GPUI executable}")
+test -f "$binary" && test -x "$binary"
+mkdir -p "${2:?pass an output directory}"
+out=$(cd -- "$2" && pwd)
+version=$(python3 - "$repo/desktop-gpui/Cargo.toml" <<'PYTHON'
+import re
+import sys
+import tomllib
+with open(sys.argv[1], "rb") as manifest:
+    version = tomllib.load(manifest)["package"]["version"]
+assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), "Expected a stable base version"
+print(version)
+PYTHON
+)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+stage="$work/stage"
+id=io.github.minh-lb.git-graph.gpui
+name="Git Graph GPUI Preview"
+case "$(uname -s)" in
+    Linux)
+        arch=$(dpkg --print-architecture)
+        case "$arch" in
+            amd64) machine="Advanced Micro Devices X86-64" ;;
+            arm64) machine="AArch64" ;;
+            *) echo "Unsupported Debian architecture: $arch" >&2; exit 1 ;;
+        esac
+        actual_machine=$(LC_ALL=C readelf -h "$binary" | sed -n 's/^ *Machine: *//p')
+        [[ $actual_machine == "$machine" ]]
+        install -Dm755 "$binary" "$stage/usr/bin/git-graph-gpui"
+        install -Dm644 "$repo/src-tauri/icons/256x256.png" "$stage/usr/share/icons/hicolor/256x256/apps/$id.png"
+        mkdir -p "$stage/DEBIAN" "$stage/usr/share/applications" "$work/debian"
+        cat >"$stage/usr/share/applications/$id.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=$name
+Exec=git-graph-gpui
+Icon=$id
+Terminal=false
+Categories=Development;RevisionControl;
+DESKTOP
+        cat >"$work/debian/control" <<'CONTROL'
+Source: git-graph-gpui-preview
+Section: devel
+Priority: optional
+Maintainer: Git Graph contributors <minh-lb@users.noreply.github.com>
+
+Package: git-graph-gpui-preview
+Architecture: any
+Description: Native Git Graph preview
+CONTROL
+        deps=$(cd "$work" && dpkg-shlibdeps -O -e "$stage/usr/bin/git-graph-gpui")
+        [[ $deps == shlibs:Depends=* && $deps != shlibs:Depends= ]]
+        cat >"$stage/DEBIAN/control" <<CONTROL
+Package: git-graph-gpui-preview
+Version: $version~gpui
+Section: devel
+Priority: optional
+Architecture: $arch
+Maintainer: Git Graph contributors <minh-lb@users.noreply.github.com>
+Depends: ${deps#shlibs:Depends=}, git (>= 2.43), libvulkan1, mesa-vulkan-drivers | vulkan-icd, xdg-desktop-portal
+Recommends: xdg-desktop-portal-gtk | xdg-desktop-portal-backend
+Description: Native Git history viewer (GPUI preview)
+ Development candidate. Existing Git Graph releases are unaffected.
+CONTROL
+        dpkg-deb --root-owner-group --build "$stage" "$out/git-graph-gpui-preview-$version-ubuntu-$arch.deb"
+        ;;
+    Darwin)
+        arch=$(uname -m)
+        case "$arch" in
+            arm64|x86_64) ;;
+            *) echo "Unsupported macOS architecture: $arch" >&2; exit 1 ;;
+        esac
+        app="$stage/$name.app"
+        install -d "$app/Contents/MacOS" "$app/Contents/Resources"
+        install -m755 "$binary" "$app/Contents/MacOS/git-graph-gpui"
+        install -m644 "$repo/src-tauri/icons/icon.icns" "$app/Contents/Resources/icon.icns"
+        lipo "$app/Contents/MacOS/git-graph-gpui" -verify_arch "$arch"
+        python3 - "$app/Contents/Info.plist" "$id" "$name" "$version" <<'PYTHON'
+import plistlib
+import sys
+file, bundle, name, version = sys.argv[1:]
+with open(file, "wb") as output:
+    plistlib.dump({
+        "CFBundleDisplayName": name,
+        "CFBundleExecutable": "git-graph-gpui",
+        "CFBundleIconFile": "icon.icns",
+        "CFBundleIdentifier": bundle,
+        "CFBundleName": name,
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": version,
+        "CFBundleVersion": version,
+        "LSMinimumSystemVersion": "15.0",
+        "NSHighResolutionCapable": True,
+    }, output)
+PYTHON
+        plutil -lint "$app/Contents/Info.plist"
+        codesign --force --sign - "$app"
+        codesign --verify --deep --strict "$app"
+        ln -s /Applications "$stage/Applications"
+        hdiutil create -quiet -srcfolder "$stage" -volname "$name" -format UDZO             "$out/git-graph-gpui-preview-$version-macos-$arch.dmg"
+        ;;
+    *)
+        echo "Only Ubuntu and macOS package candidates are supported." >&2
+        exit 1
+        ;;
+esac

@@ -94,3 +94,26 @@ Install Python 3, Xvfb, xauth, xdotool, ImageMagick, and Mesa's Vulkan driver. T
 The start screen lists recently opened repositories. Pin a repository to keep it above the recent entries, use **Recent** to switch from the graph, or **Forget** to remove a shortcut without touching the checkout. The app does not open a repository automatically at startup. When a saved repository is opened, it restores the branch filter and Include origin setting if the same worktree still exists. A missing checkout stays in the list so it can be reopened if its drive is reconnected, or removed explicitly. GPUI's list is local and separate from the existing Tauri list.
 
 Switch between light and dark using the sun/moon icon. The branch sidebar can be hidden from the toolbar, and each Local, Origin, and Tags group can collapse independently without changing the active branch filter. These preferences persist on the device.
+
+### GPUI installer candidates
+
+The **Package GPUI candidates** pull-request workflow builds independent
+Ubuntu 24.04 (amd64/arm64) and macOS 15 (Intel/Apple Silicon) installers.
+It does not publish a release or replace the Tauri installers. A successful
+Ubuntu job installs the package and opens a disposable repository under Xvfb.
+A successful macOS job copies the app from the mounted DMG, verifies its
+architecture and signature, and checks that it owns a visible window after
+opening a disposable repository. The macOS test does not interact with the
+window or measure rendering latency.
+
+To build a candidate locally on one of these platforms, with its GPUI build
+dependencies installed:
+
+```sh
+cargo build --release --locked --manifest-path desktop-gpui/Cargo.toml
+bash scripts/package-gpui.sh desktop-gpui/target/release/git-graph-gpui gpui-candidates
+```
+
+On Ubuntu packaging also needs `dpkg-dev`. The macOS candidate is ad-hoc
+signed, not notarized; it is intended for development validation, not as a
+Gatekeeper-ready distribution.
