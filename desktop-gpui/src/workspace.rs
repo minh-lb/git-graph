@@ -41,6 +41,8 @@ pub struct Workspace {
     pub theme: Theme,
     #[serde(default)]
     pub sidebar: Sidebar,
+    #[serde(default)]
+    pub split_diff: bool,
 }
 
 impl Workspace {
@@ -302,6 +304,8 @@ mod tests {
         fs::write(&path, r#"{"recent":[]}"#).unwrap();
         let mut state = Workspace::load(&path).unwrap();
         assert_eq!(state.theme, Theme::Dark);
+        assert!(!state.split_diff);
+        state.split_diff = true;
         assert!(state.sidebar.visible);
         assert!(state.sidebar.is_open(RefGroup::Local));
         state.theme = state.theme.toggle();
@@ -310,6 +314,7 @@ mod tests {
         state.save(&path).unwrap();
         let state = Workspace::load(&path).unwrap();
         assert_eq!(state.theme, Theme::Light);
+        assert!(state.split_diff);
         assert!(!state.sidebar.visible);
         assert!(!state.sidebar.is_open(RefGroup::Origin));
         assert!(state.sidebar.is_open(RefGroup::Tags));

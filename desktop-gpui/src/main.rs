@@ -1,5 +1,7 @@
 mod app_state;
 mod branches;
+mod diff_panel;
+mod diff_rows;
 mod drafts;
 mod launch;
 mod recents;
@@ -17,8 +19,8 @@ use git_graph::{
     },
 };
 use gpui::{
-    App, Bounds, Context, Div, Entity, ListHorizontalSizingBehavior, PathPromptOptions, Window,
-    WindowBounds, WindowOptions, canvas, div, fill, point, prelude::*, px, rgb, size, uniform_list,
+    App, Bounds, Context, Div, Entity, PathPromptOptions, Window, WindowBounds, WindowOptions,
+    canvas, div, fill, point, prelude::*, px, rgb, size, uniform_list,
 };
 use gpui_base::input::{InputEvent, Textarea, TextareaState};
 use std::{collections::BTreeSet, sync::Arc};
@@ -46,8 +48,7 @@ struct WorkingPreview {
     side: Side,
     path: String,
     diff: WorkingDiff,
-    rows: Vec<String>,
-    widest_row: Option<usize>,
+    rows: diff_rows::DiffRows,
     selectable: BTreeSet<usize>,
     selected: BTreeSet<usize>,
 }
@@ -72,7 +73,9 @@ struct Desktop {
     repository: Option<Arc<RepositoryView>>,
     sync: sync::SyncPanel,
     selected: Option<(String, Detail)>,
-    patch: Option<(String, Patch)>,
+    patch: Option<(String, Patch, diff_rows::DiffRows)>,
+    diff_focus: Option<gpui::FocusHandle>,
+    history_scroll: gpui::UniformListScrollHandle,
     working: Option<Arc<WorkingTree>>,
     working_patch: Option<WorkingPreview>,
     comparison: CompareMode,
@@ -118,6 +121,7 @@ impl Desktop {
                 });
                 self.sync.invalidate(changed_repository);
                 if changed_repository {
+                    self.history_scroll = gpui::UniformListScrollHandle::default();
                     self.commit_message = None;
                     self.commit_observer = None;
                     self.draft_warning = None;
@@ -137,7 +141,10 @@ impl Desktop {
                 self.selected = Some((id, detail));
                 self.patch = None;
             }
-            Ok(Loaded::Patch(path, patch)) => self.patch = Some((path, patch)),
+            Ok(Loaded::Patch(path, patch)) => {
+                let rows = diff_rows::DiffRows::new(&patch.text);
+                self.patch = Some((path, patch, rows));
+            }
             Ok(Loaded::Working(tree)) => {
                 self.working = Some(tree);
                 self.working_patch = None;
@@ -439,22 +446,11 @@ impl Desktop {
                     let (tree, path) = (tree.clone(), path.clone());
                     view.work(cx, move |runner| {
                         tree.diff(runner, id).map(|diff| {
-                            let rows: Vec<_> = diff
-                                .text
-                                .split_terminator('\n')
-                                .map(str::to_owned)
-                                .collect();
-                            let widest_row = rows
-                                .iter()
-                                .enumerate()
-                                .max_by_key(|(_, line)| line.chars().count())
-                                .map(|(index, _)| index);
                             Loaded::WorkingPatch(WorkingPreview {
                                 id,
                                 side,
                                 path,
-                                rows,
-                                widest_row,
+                                rows: diff_rows::DiffRows::new(&diff.text),
                                 selectable: diff.selectable_lines().collect(),
                                 selected: BTreeSet::new(),
                                 diff,
@@ -567,89 +563,6 @@ impl Desktop {
             );
         if let Some(warning) = &self.draft_warning {
             panel = panel.child(div().text_color(rgb(palette.muted)).child(warning.clone()));
-        }
-        if let Some(preview) = &self.working_patch {
-            panel = panel
-                .child(
-                    div()
-                        .text_color(rgb(palette.accent))
-                        .child(preview.path.clone()),
-                )
-                .when(preview.side != Side::Conflict, |panel| {
-                    panel.child(
-                        button(
-                            "working-apply",
-                            if preview.side == Side::Staged {
-                                "Unstage file"
-                            } else {
-                                "Stage file"
-                            },
-                        )
-                        .on_click(cx.listener(|view, _, _, cx| view.apply_working(false, cx))),
-                    )
-                })
-                .when(!preview.selected.is_empty(), |panel| {
-                    let verb = if preview.side == Side::Staged {
-                        "Unstage"
-                    } else {
-                        "Stage"
-                    };
-                    panel.child(
-                        button(
-                            "working-apply-lines",
-                            format!("{verb} selected lines ({})", preview.selected.len()),
-                        )
-                        .on_click(cx.listener(|view, _, _, cx| view.apply_working(true, cx))),
-                    )
-                })
-                .when(preview.diff.truncated, |panel| {
-                    panel.child("Diff truncated")
-                })
-                .child(
-                    uniform_list(
-                        "working-diff",
-                        preview.rows.len(),
-                        cx.processor(move |view, range: std::ops::Range<usize>, _, cx| {
-                            let Some(preview) = &view.working_patch else {
-                                return Vec::new();
-                            };
-                            range
-                                .filter_map(|index| {
-                                    let text = preview.rows.get(index)?.clone();
-                                    let selected = preview.selected.contains(&index);
-                                    let row = div()
-                                        .id(("work-diff-line", index))
-                                        .h(px(22.0))
-                                        .px_1()
-                                        .whitespace_nowrap()
-                                        .child(text);
-                                    Some(row.when(preview.selectable.contains(&index), |row| {
-                                        row.cursor_pointer()
-                                            .when(selected, |row| row.bg(rgb(palette.selection)))
-                                            .hover(|row| row.text_color(rgb(palette.accent)))
-                                            .on_click(cx.listener(move |view, _, _, cx| {
-                                                if let Some(preview) = &mut view.working_patch {
-                                                    if !preview.selected.remove(&index) {
-                                                        preview.selected.insert(index);
-                                                    }
-                                                    cx.notify();
-                                                }
-                                            }))
-                                    }))
-                                })
-                                .collect::<Vec<_>>()
-                        }),
-                    )
-                    .with_width_from_item(preview.widest_row)
-                    .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-                    .font_family(if cfg!(target_os = "macos") {
-                        "Menlo"
-                    } else {
-                        "monospace"
-                    })
-                    .w_full()
-                    .h(px(150.0)),
-                );
         }
         panel
     }
@@ -795,6 +708,10 @@ impl Render for Desktop {
             window.set_window_title(&title);
             self.window_title = title;
         }
+        if self.patch.is_some() || self.working_patch.is_some() {
+            return self.diff_panel(window, cx);
+        }
+        self.diff_focus = None;
         let mut layout = div()
             .size_full()
             .flex()
@@ -1132,6 +1049,7 @@ impl Render for Desktop {
                     .collect::<Vec<_>>()
             }),
         )
+        .track_scroll(&self.history_scroll)
         .flex_1()
         .min_h_0();
         let mut history = div()
@@ -1203,27 +1121,6 @@ impl Render for Desktop {
                 .flex()
                 .flex_col()
                 .child(self.comparison_panel(repo.clone(), comparison.clone(), cx));
-        }
-        if let Some((path, patch)) = &self.patch {
-            history = history.child(
-                div()
-                    .id("patch")
-                    .max_h(px(260.0))
-                    .overflow_y_scroll()
-                    .bg(rgb(palette.panel))
-                    .p_2()
-                    .child(
-                        button("close-patch", format!("Close diff · {path}")).on_click(
-                            cx.listener(|view, _, _, cx| {
-                                view.patch = None;
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .when(patch.truncated, |panel| panel.child("Diff truncated"))
-                    .when(patch.binary, |panel| panel.child("Binary file"))
-                    .child(div().whitespace_nowrap().child(patch.text.clone())),
-            );
         }
         layout.child(
             div()
