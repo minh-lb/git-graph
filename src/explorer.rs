@@ -217,6 +217,30 @@ impl Explorer {
         self.draft_key.as_deref()
     }
 
+    pub(crate) fn branch_for_edit(
+        &self,
+        index: usize,
+    ) -> Result<(crate::git::branches::BranchTarget, &str, &ObjectId), Error> {
+        use crate::git::branches::BranchTarget;
+        let invalid = || Error::InvalidRef("select a loaded local or origin branch".into());
+        let reference = self.history.refs.get(index).ok_or_else(invalid)?;
+        let (target, prefix): (_, &[u8]) = match reference.kind {
+            RefKind::Local => (BranchTarget::Local, b"refs/heads/"),
+            RefKind::Remote => (BranchTarget::Origin, b"refs/remotes/origin/"),
+            RefKind::Tag => return Err(invalid()),
+        };
+        let name = reference
+            .name
+            .strip_prefix(prefix)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .ok_or_else(invalid)?;
+        let display_name = safe_line(name, 4096);
+        if display_name != name {
+            return Err(invalid());
+        }
+        Ok((target, name, &reference.target))
+    }
+
     pub fn contains_commit(&self, id: &str) -> bool {
         self.commit(id).is_ok()
     }

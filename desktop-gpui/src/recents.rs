@@ -1,0 +1,154 @@
+use std::{path::PathBuf, sync::Arc};
+
+use git_graph::desktop::RepositoryView;
+use gpui::{Context, IntoElement, div, prelude::*, px, rgb};
+
+use super::{Desktop, Loaded, MUTED, PANEL, button, workspace::Workspace};
+
+impl Desktop {
+    pub(super) fn load_workspace(&mut self) {
+        let Some(path) = crate::app_state::directory().map(|dir| dir.join("workspace.json")) else {
+            self.workspace_notice =
+                Some("This device cannot persist the recent repository list.".into());
+            return;
+        };
+        match Workspace::load(&path) {
+            Ok(workspace) => {
+                self.workspace = workspace;
+                self.workspace_file = Some(path);
+            }
+            Err(error) => {
+                self.workspace_notice = Some(format!(
+                    "Could not read the recent repository list: {error}"
+                ))
+            }
+        }
+    }
+
+    pub(super) fn remember_repository(&mut self, repo: &RepositoryView) {
+        let branch = repo
+            .selected_branch()
+            .and_then(|index| repo.view.refs.get(index))
+            .map(|item| (item.kind.to_owned(), item.name.clone()));
+        if self.workspace.remember(
+            repo.path().to_owned(),
+            repo.draft_key().map(str::to_owned),
+            repo.view.include_origin,
+            branch,
+        ) {
+            self.save_workspace();
+        }
+    }
+
+    fn save_workspace(&mut self) {
+        if let Some(path) = &self.workspace_file {
+            self.workspace_notice = self
+                .workspace
+                .save(path)
+                .err()
+                .map(|error| format!("Could not save recent repositories: {error}"));
+        }
+    }
+
+    pub(super) fn open_repo_with_preferences(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let saved = self.workspace.find(&path).cloned();
+        self.work(cx, move |runner| {
+            let mut repo = RepositoryView::open(runner, &path)?;
+            if let Some((include_origin, branch)) = saved
+                .as_ref()
+                .and_then(|saved| saved.scope(repo.draft_key()))
+            {
+                if include_origin && let Ok(updated) = repo.origin(runner, true) {
+                    repo = updated;
+                }
+                if let Some((kind, name)) = branch
+                    && let Some(index) = repo
+                        .view
+                        .refs
+                        .iter()
+                        .position(|item| item.kind == kind && item.name == name)
+                    && let Ok(scoped) = repo.branch(runner, Some(index))
+                {
+                    repo = scoped;
+                }
+            }
+            Ok(Loaded::Repository(Arc::new(repo)))
+        });
+    }
+
+    pub(super) fn recents_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut list = div()
+            .id("recent-repositories")
+            .p_4()
+            .bg(rgb(PANEL))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child("Recent repositories");
+        if let Some(warning) = &self.workspace_notice {
+            list = list.child(div().text_color(rgb(MUTED)).child(warning.clone()));
+        }
+        if self.workspace.entries().is_empty() {
+            list = list.child(
+                div()
+                    .text_color(rgb(MUTED))
+                    .child("Choose a local Git repository to view its history."),
+            );
+        }
+        for (index, recent) in self.workspace.entries().iter().enumerate() {
+            let path = recent.path.clone();
+            let pin_path = path.clone();
+            let forget_path = path.clone();
+            let label = recent
+                .path
+                .file_name()
+                .unwrap_or(recent.path.as_os_str())
+                .to_string_lossy()
+                .into_owned();
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .py_1()
+                    .child(button(("recent-open", index), label).on_click(cx.listener(
+                        move |view, _, _, cx| {
+                            view.open_repo_with_preferences(path.clone(), cx);
+                        },
+                    )))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_color(rgb(MUTED))
+                            .child(recent.path.to_string_lossy().into_owned()),
+                    )
+                    .child(
+                        button(
+                            ("recent-pin", index),
+                            if recent.pinned { "Unpin" } else { "Pin" },
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if !view.busy && view.workspace.toggle_pin(&pin_path) {
+                                view.save_workspace();
+                                cx.notify();
+                            }
+                        })),
+                    )
+                    .child(
+                        button(("recent-forget", index), "Forget").on_click(cx.listener(
+                            move |view, _, _, cx| {
+                                if !view.busy {
+                                    view.workspace.forget(&forget_path);
+                                    view.save_workspace();
+                                    cx.notify();
+                                }
+                            },
+                        )),
+                    ),
+            );
+        }
+        list
+    }
+}

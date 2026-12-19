@@ -61,3 +61,34 @@ scripts/demo-linux.sh src-tauri/target/debug/git-graph-desktop /tmp/git-graph-de
 ```
 
 Install WebKitWebDriver, Xvfb, xauth, xdotool, FFmpeg, and DejaVu Sans on the Linux test machine. Native CI validates the walkthrough; only the explicitly enabled merged-build handoff produces an encrypted artifact.
+
+## GPUI migration build
+
+The separate Rust desktop target is for migration testing. It does not replace the released installer until the Git workflows and native packages reach parity.
+
+After installing Rust stable and the native libraries listed in `.github/workflows/verify-gpui.yml`, run:
+
+```sh
+cargo run --locked --manifest-path desktop-gpui/Cargo.toml
+```
+
+Use **Open Repository…** with a disposable Git checkout. This build covers native folder selection, virtualized history, branch scope, commit/file preview, branch comparison, and review of uncommitted changes. To compare two loaded branches, select **Compare branches**, then choose the base and target in the sidebar. Stage or unstage a whole file, or select added/removed diff lines and apply only those lines when the patch supports it. The Working Changes message field commits only what is already staged. Drafts are stored locally per worktree, survive app restarts, and are cleared after a successful commit. Existing Tauri drafts are stored separately and are not imported by the development build. The existing installer remains the supported way to use the full application.
+
+**Sync status** shows the checked-out branch, upstream, and ahead/behind counts from cached refs. **Fetch origin** is explicit. Pull is fast-forward only, and Push never force-pushes. After fetching, preview local cleanup against the checked-out base branch, select eligible branches, then review and confirm deletion. The app refuses candidates whose tips changed since preview.
+
+To create a local or origin branch, open a commit and choose the corresponding **New branch** action. To rename or delete, select the branch in the sidebar, then select **Manage selected branch**. Deletion and origin renames require confirmation; origin updates also refuse a branch that moved since the displayed snapshot. Branch actions do not check out the new branch.
+
+### GPUI native startup smoke on Linux
+
+After building the GPUI executable, run this in a Linux graphical test environment:
+
+```sh
+xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' \
+  bash scripts/smoke-gpui-linux.sh desktop-gpui/target/debug/git-graph-gpui gpui-smoke.png
+```
+
+Install Python 3, Xvfb, xauth, xdotool, ImageMagick, and Mesa's Vulkan driver. The smoke starts the real executable with a temporary Git repository and captures its native X11 window. It checks the loaded repository title and a non-blank image, not individual controls, picker behavior, or performance. Ubuntu matrix jobs save the resulting screenshot; the macOS jobs currently build and run Rust tests only.
+
+### Recent repositories in the GPUI build
+
+The start screen lists recently opened repositories. Pin a repository to keep it above the recent entries, use **Recent** to switch from the graph, or **Forget** to remove a shortcut without touching the checkout. The app does not open a repository automatically at startup. When a saved repository is opened, it restores the branch filter and Include origin setting if the same worktree still exists. A missing checkout stays in the list so it can be reopened if its drive is reconnected, or removed explicitly. GPUI's list is local and separate from the existing Tauri list.

@@ -423,3 +423,80 @@ fn pull_refuses_unsafe_merge_configuration_before_fetch() {
         git(&f.local, &["config", "--unset", key]);
     }
 }
+
+#[test]
+fn desktop_sync_refreshes_after_fetch_and_pull_but_rejects_stale_push() {
+    use git_graph::desktop::{RepositoryView, SyncAction};
+
+    let f = Fixture::new();
+    let runner = GitRunner::resolve().unwrap();
+    let repo = RepositoryView::open(&runner, &f.local).unwrap();
+    commit(&f.other, "incoming", "remote");
+    git(&f.other, &["push", "origin", "main"]);
+
+    let fetched = repo.synchronize(&runner, SyncAction::Fetch).unwrap();
+    assert!(fetched.receipt.is_some());
+    assert!(!f.local.join("incoming").exists());
+    let reviewed = fetched.status.unwrap();
+    assert_eq!(reviewed.summary().behind, Some(1));
+    let pulled = repo
+        .synchronize(&runner, SyncAction::Pull(&reviewed))
+        .unwrap();
+    assert!(pulled.refused.is_none());
+    assert!(f.local.join("incoming").exists());
+
+    commit(&f.local, "outgoing", "local");
+    let reviewed = repo.sync_status(&runner).unwrap();
+    let remote_before = git(&f.origin, &["rev-parse", "refs/heads/main"]);
+    git(&f.local, &["checkout", "-b", "different"]);
+    assert!(
+        repo.synchronize(&runner, SyncAction::Push(&reviewed, None))
+            .is_err()
+    );
+    assert_eq!(
+        git(&f.origin, &["rev-parse", "refs/heads/main"]),
+        remote_before
+    );
+    git(&f.local, &["checkout", "main"]);
+    repo.synchronize(&runner, SyncAction::Push(&reviewed, None))
+        .unwrap();
+    assert_eq!(
+        git(&f.origin, &["rev-parse", "refs/heads/main"]),
+        git(&f.local, &["rev-parse", "HEAD"])
+    );
+}
+
+#[test]
+fn desktop_cleanup_rejects_entire_changed_selection_before_deleting() {
+    use git_graph::desktop::{RepositoryView, SyncAction};
+
+    let f = Fixture::new();
+    let runner = GitRunner::resolve().unwrap();
+    for name in ["gone-one", "gone-two"] {
+        git(&f.local, &["branch", name]);
+        git(&f.local, &["push", "-u", "origin", name]);
+    }
+    git(
+        &f.other,
+        &["push", "origin", "--delete", "gone-one", "gone-two"],
+    );
+    let repo = RepositoryView::open(&runner, &f.local).unwrap();
+    let receipt = repo
+        .synchronize(&runner, SyncAction::Fetch)
+        .unwrap()
+        .receipt
+        .unwrap();
+    let preview = repo.cleanup_preview(&runner, "main", &receipt).unwrap();
+    assert_eq!(preview.branches().len(), 2);
+    commit(&f.local, "later", "new merged tip");
+    git(&f.local, &["branch", "-f", "gone-two", "main"]);
+    assert!(repo.cleanup_apply(&runner, &preview, &[0, 1]).is_err());
+    assert_eq!(
+        git(&f.local, &["branch", "--list", "gone-one"]).trim(),
+        "gone-one"
+    );
+    let preview = repo.cleanup_preview(&runner, "main", &receipt).unwrap();
+    let applied = repo.cleanup_apply(&runner, &preview, &[0]).unwrap();
+    assert!(applied.results[0].deleted);
+    assert!(git(&f.local, &["branch", "--list", "gone-one"]).is_empty());
+}

@@ -1,5 +1,6 @@
 /target/
 /src-tauri/target/
+/desktop-gpui/target/
 /node_modules/
 /test-results/
 /src-tauri/gen/
