@@ -258,3 +258,117 @@ fn origin_rejects_executable_transport_and_multiple_destinations() {
             .contains("exactly one push destination")
     );
 }
+
+#[test]
+fn desktop_branch_actions_use_loaded_commit_and_require_explicit_confirmation() {
+    use git_graph::desktop::{BranchEdit, RepositoryView};
+    let local = tempfile::tempdir().unwrap();
+    let origin = tempfile::tempdir().unwrap();
+    let path = local.path();
+    let bare = origin.path();
+    let id = fixture(path);
+    git(bare, &["init", "--bare", "-b", "main"]);
+    git(path, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(path, &["push", "origin", "main"]);
+    let runner = GitRunner::resolve().unwrap();
+    let repo = RepositoryView::open(&runner, path).unwrap();
+    assert!(
+        repo.edit_branch(
+            &runner,
+            BranchEdit::Create {
+                target: BranchTarget::Origin,
+                name: "forbidden",
+                commit: "HEAD"
+            }
+        )
+        .is_err()
+    );
+    assert!(!exists(bare, "refs/heads/forbidden"));
+    let repo = repo
+        .edit_branch(
+            &runner,
+            BranchEdit::Create {
+                target: BranchTarget::Origin,
+                name: "reviewed",
+                commit: &id,
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .origin(&runner, true)
+        .unwrap();
+    let index = repo
+        .view
+        .refs
+        .iter()
+        .position(|reference| reference.name == "origin/reviewed")
+        .unwrap();
+    assert!(
+        repo.edit_branch(
+            &runner,
+            BranchEdit::Rename {
+                index,
+                name: "renamed",
+                confirmed: false
+            }
+        )
+        .is_err()
+    );
+    assert!(exists(bare, "refs/heads/reviewed"));
+    fs::write(path.join("other"), "new commit").unwrap();
+    git(path, &["add", "other"]);
+    git(path, &["commit", "-m", "A different tip"]);
+    git(path, &["push", "origin", "main:reviewed"]);
+    assert!(
+        repo.edit_branch(
+            &runner,
+            BranchEdit::Delete {
+                index,
+                confirmed: true
+            }
+        )
+        .is_err()
+    );
+    assert!(exists(bare, "refs/heads/reviewed"));
+    let refreshed = repo
+        .synchronize(&runner, git_graph::desktop::SyncAction::Fetch)
+        .unwrap()
+        .history
+        .unwrap();
+    let index = refreshed
+        .view
+        .refs
+        .iter()
+        .position(|reference| reference.name == "origin/reviewed")
+        .unwrap();
+    let renamed = refreshed
+        .edit_branch(
+            &runner,
+            BranchEdit::Rename {
+                index,
+                name: "renamed",
+                confirmed: true,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert!(!exists(bare, "refs/heads/reviewed"));
+    let index = renamed
+        .view
+        .refs
+        .iter()
+        .position(|reference| reference.name == "origin/renamed")
+        .unwrap();
+    renamed
+        .edit_branch(
+            &runner,
+            BranchEdit::Delete {
+                index,
+                confirmed: true,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    assert!(!exists(bare, "refs/heads/renamed"));
+    assert_eq!(git(path, &["branch", "--show-current"]), "main");
+}

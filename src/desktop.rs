@@ -1,6 +1,8 @@
 //! Frontend-independent history snapshot and its matching validated Explorer.
 use std::path::Path;
+mod branches;
 mod sync;
+pub use branches::BranchEdit;
 pub use sync::{CleanupOutcome, CleanupPreview, SyncAction, SyncOutcome, SyncSnapshot};
 
 use crate::{

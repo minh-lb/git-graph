@@ -1,3 +1,4 @@
+mod branches;
 mod drafts;
 mod sync;
 
@@ -36,6 +37,7 @@ enum Loaded {
     Synchronized(Box<SyncOutcome>, &'static str),
     CleanupPreview(CleanupPreview),
     CleanupApplied(Box<CleanupOutcome>),
+    BranchChanged(Box<Result<RepositoryView, git_graph::error::Error>>),
 }
 
 struct WorkingPreview {
@@ -73,6 +75,7 @@ struct Desktop {
     working: Option<Arc<WorkingTree>>,
     working_patch: Option<WorkingPreview>,
     comparison: CompareMode,
+    branch_form: Option<branches::BranchForm>,
     commit_message: Option<Entity<TextareaState>>,
     notice: Option<String>,
     commit_observer: Option<gpui::Subscription>,
@@ -98,6 +101,7 @@ impl Desktop {
                     self.draft_warning = None;
                     self.ignore_saved_message = false;
                 }
+                self.branch_form = None;
                 self.repository = Some(repository);
                 self.comparison = CompareMode::Off;
                 self.working = None;
@@ -129,6 +133,17 @@ impl Desktop {
             Ok(Loaded::Synchronized(outcome, success)) => self.sync_finished(*outcome, success),
             Ok(Loaded::CleanupPreview(preview)) => self.set_cleanup(preview),
             Ok(Loaded::CleanupApplied(outcome)) => self.cleanup_finished(*outcome),
+            Ok(Loaded::BranchChanged(history)) => {
+                self.notice = Some("Branch updated.".into());
+                match *history {
+                    Ok(repo) => self.repository = Some(Arc::new(repo)),
+                    Err(error) => {
+                        self.error = Some(format!(
+                            "Branch updated, but history could not refresh: {error}"
+                        ))
+                    }
+                }
+            }
             Ok(Loaded::Committed(outcome)) => {
                 self.sync.invalidate(false);
                 self.commit_message = None;
@@ -178,6 +193,7 @@ impl Desktop {
             return;
         }
         self.busy = true;
+        self.branch_form = None;
         self.error = None;
         self.notice = None;
         cx.notify();
@@ -754,7 +770,9 @@ impl Render for Desktop {
                     .child("Choose a local Git repository to view its history."),
             );
         };
-        layout = layout.child(self.sync_panel(repo.clone(), cx));
+        layout = layout
+            .child(self.sync_panel(repo.clone(), cx))
+            .children(self.branch_panel(cx));
         let mut sidebar = div()
             .id("branches")
             .w(px(190.0))
@@ -860,6 +878,16 @@ impl Render for Desktop {
                     })),
             );
         }
+        if let Some(index) = repo.selected_branch().filter(|&index| {
+            repo.view
+                .refs
+                .get(index)
+                .is_some_and(|reference| reference.kind != "tag")
+        }) {
+            sidebar = sidebar.child(button("manage-branch", "Manage selected branch…").on_click(
+                cx.listener(move |view, _, window, cx| view.manage_branch_form(index, window, cx)),
+            ));
+        }
         sidebar = sidebar.child(button("reload", "Refresh history").on_click(cx.listener({
             let repo = repo.clone();
             move |view, _, _, cx| {
@@ -961,7 +989,32 @@ impl Render for Desktop {
                 .overflow_y_scroll()
                 .p_2()
                 .bg(rgb(PANEL))
-                .child(detail.message.clone());
+                .child(detail.message.clone())
+                .child(
+                    div().flex().gap_2().children(
+                        [
+                            (
+                                "new-local-branch",
+                                "New local branch…",
+                                git_graph::git::branches::BranchTarget::Local,
+                            ),
+                            (
+                                "new-origin-branch",
+                                "New origin branch…",
+                                git_graph::git::branches::BranchTarget::Origin,
+                            ),
+                        ]
+                        .into_iter()
+                        .map(|(element, label, target)| {
+                            let id = id.clone();
+                            button(element, label).on_click(cx.listener(
+                                move |view, _, window, cx| {
+                                    view.create_branch_form(id.clone(), target, window, cx);
+                                },
+                            ))
+                        }),
+                    ),
+                );
             if let Some(error) = &detail.files_error {
                 body = body.child(error.clone());
             }
