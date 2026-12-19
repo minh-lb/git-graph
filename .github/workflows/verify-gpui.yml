@@ -51,10 +51,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y --no-install-recommends xvfb xauth xdotool imagemagick mesa-vulkan-drivers
-          xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh desktop-gpui/target/debug/git-graph-gpui gpui-smoke.png
+          xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh desktop-gpui/target/debug/git-graph-gpui gpui-smoke-dark.png dark
+          xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh desktop-gpui/target/debug/git-graph-gpui gpui-smoke-light.png light
       - name: Save native screenshot
         if: runner.os == 'Linux' && success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gpui-smoke-${{ matrix.os }}
-          path: gpui-smoke.png
+          path: gpui-smoke-*.png

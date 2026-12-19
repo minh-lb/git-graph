@@ -5,7 +5,7 @@ use git_graph::git::sync::FetchReceipt;
 use gpui::{Context, IntoElement, div, prelude::*, rgb};
 use std::{collections::BTreeSet, sync::Arc};
 
-use super::{ACCENT, Desktop, Loaded, MUTED, PANEL, button};
+use super::{Desktop, Loaded, button};
 
 #[derive(Default)]
 pub(super) struct SyncPanel {
@@ -195,6 +195,7 @@ impl Desktop {
     }
 
     fn cleanup_panel(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let palette = self.workspace.theme.palette();
         let preview = self.sync.cleanup.as_ref()?;
         let count = self.sync.selected.len();
         let mut list = div()
@@ -232,7 +233,7 @@ impl Desktop {
         Some(
             div()
                 .p_2()
-                .bg(rgb(PANEL))
+                .bg(rgb(palette.panel))
                 .child(format!(
                     "Local branch cleanup · merged into {}",
                     preview.base()
@@ -279,12 +280,13 @@ impl Desktop {
         repo: Arc<RepositoryView>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let palette = self.workspace.theme.palette();
         let mut bar = div()
             .flex()
             .items_center()
             .gap_2()
             .px_2()
-            .bg(rgb(PANEL))
+            .bg(rgb(palette.panel))
             .child(button("sync-status", "Sync status").on_click(cx.listener(
                 move |view, _, _, cx| {
                     if !view.busy {
@@ -307,7 +309,7 @@ impl Desktop {
             let branch = status.branch.as_deref().unwrap_or("Detached HEAD");
             let ahead = status.ahead.map_or("—".into(), |n| n.to_string());
             let behind = status.behind.map_or("—".into(), |n| n.to_string());
-            bar = bar.child(div().text_color(rgb(MUTED)).child(format!(
+            bar = bar.child(div().text_color(rgb(palette.muted)).child(format!(
                 "{branch} · {upstream}  ↑{ahead} ↓{behind}{}",
                 if status.dirty {
                     " · Local changes"
@@ -359,7 +361,11 @@ impl Desktop {
         }
         div()
             .child(bar.when(self.sync.receipt.is_some(), |bar| {
-                bar.child(div().text_color(rgb(ACCENT)).child("Origin fetched"))
+                bar.child(
+                    div()
+                        .text_color(rgb(palette.accent))
+                        .child("Origin fetched"),
+                )
             }))
             .children(self.cleanup_panel(cx))
     }

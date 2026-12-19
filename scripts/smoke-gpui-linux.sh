@@ -4,6 +4,12 @@ set -euo pipefail
 
 app=${1:?pass the GPUI executable}
 screenshot=${2:?pass a path for the screenshot}
+theme=${3:-dark}
+case "$theme" in
+    dark) color=141920 ;;
+    light) color=F7F9FB ;;
+    *) echo "Unknown test theme: $theme" >&2; exit 2 ;;
+esac
 work=$(mktemp -d)
 export XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state" XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache"
 export XDG_RUNTIME_DIR="$work/runtime" LIBGL_ALWAYS_SOFTWARE=1
@@ -30,6 +36,9 @@ done
 git -C "$repo" branch topic HEAD~4
 git -C "$repo" tag v0.0.1 HEAD~8
 
+mkdir -p "$XDG_STATE_HOME/git-graph"
+printf '{"recent":[],"theme":"%s"}\n' "$theme" >"$XDG_STATE_HOME/git-graph/workspace.json"
+
 "$app" "$repo" >"$work/app.log" 2>&1 &
 pid=$!
 fail() {
@@ -49,16 +58,18 @@ while (( SECONDS < deadline )); do
         if import -window "$window" "$screenshot" 2>/dev/null; then
             kill -0 "$pid" 2>/dev/null || fail "GPUI exited before rendering its repository."
             colors=$(identify -format '%k' "$screenshot")
-            if [[ $colors =~ ^[0-9]+$ ]] && (( colors >= 16 )); then
-                python3 - "$XDG_STATE_HOME/git-graph/workspace.json" "$repo" <<'PYTHON' || fail "GPUI did not remember the opened repository."
+            if [[ $colors =~ ^[0-9]+$ ]] && (( colors >= 16 )) &&
+                convert "$screenshot" -depth 8 -format '%c' histogram:info:- | grep -i "#$color" >/dev/null; then
+                python3 - "$XDG_STATE_HOME/git-graph/workspace.json" "$repo" "$theme" <<'PYTHON' || fail "GPUI did not remember the opened repository."
 import json
 import os
 import sys
 with open(sys.argv[1]) as file:
-    entries = json.load(file)["recent"]
-assert entries[0]["path"] == os.path.realpath(sys.argv[2])
+    state = json.load(file)
+assert state["recent"][0]["path"] == os.path.realpath(sys.argv[2])
+assert state["theme"] == sys.argv[3]
 PYTHON
-                echo "GPUI rendered the disposable Git history in a native X11 window ($colors colors)."
+                echo "GPUI rendered the disposable Git history in a native X11 window ($theme theme, $colors colors)."
                 exit 0
             fi
         fi

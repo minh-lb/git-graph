@@ -37,6 +37,10 @@ impl Recent {
 #[derive(Default, Serialize, Deserialize)]
 pub struct Workspace {
     recent: Vec<Recent>,
+    #[serde(default)]
+    pub theme: Theme,
+    #[serde(default)]
+    pub sidebar: Sidebar,
 }
 
 impl Workspace {
@@ -138,6 +142,112 @@ impl Workspace {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    Light,
+    #[default]
+    Dark,
+}
+
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub background: u32,
+    pub foreground: u32,
+    pub panel: u32,
+    pub accent: u32,
+    pub muted: u32,
+    pub selection: u32,
+    pub danger: u32,
+    pub lanes: [u32; 6],
+}
+
+impl Theme {
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Dark => Self::Light,
+            Self::Light => Self::Dark,
+        }
+    }
+
+    pub fn palette(self) -> Palette {
+        match self {
+            Self::Dark => Palette {
+                background: 0x141920,
+                foreground: 0xdde6ef,
+                panel: 0x1b2028,
+                accent: 0x8bdbc7,
+                muted: 0x9caaba,
+                selection: 0x23443f,
+                danger: 0xffa0a8,
+                lanes: [0x8bdbc7, 0x82aaff, 0xefb66c, 0xc6a0f6, 0xf08792, 0x6ec7de],
+            },
+            Self::Light => Palette {
+                background: 0xf7f9fb,
+                foreground: 0x1d2835,
+                panel: 0xeaf0f5,
+                accent: 0x08634f,
+                muted: 0x4b5b6c,
+                selection: 0xcbeadd,
+                danger: 0xa3203b,
+                lanes: [0x087b63, 0x275abb, 0x8c4f00, 0x7042a3, 0xb22b51, 0x11738c],
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum RefGroup {
+    Local,
+    Origin,
+    Tags,
+}
+
+impl RefGroup {
+    pub const ALL: [Self; 3] = [Self::Local, Self::Origin, Self::Tags];
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Local => "Local branches",
+            Self::Origin => "Origin branches",
+            Self::Tags => "Tags",
+        }
+    }
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::Local => "branch",
+            Self::Origin => "remote",
+            Self::Tags => "tag",
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(default)]
+pub struct Sidebar {
+    pub visible: bool,
+    closed: [bool; 3],
+}
+
+impl Default for Sidebar {
+    fn default() -> Self {
+        Self {
+            visible: true,
+            closed: [false; 3],
+        }
+    }
+}
+
+impl Sidebar {
+    pub fn is_open(&self, group: RefGroup) -> bool {
+        !self.closed[group as usize]
+    }
+
+    pub fn toggle(&mut self, group: RefGroup) {
+        let closed = &mut self.closed[group as usize];
+        *closed = !*closed;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,5 +294,28 @@ mod tests {
         assert_eq!(list[0].path, keep);
         assert_eq!(list[1].path, PathBuf::from("/repo-37"));
         assert_eq!(list.len(), 17);
+    }
+    #[test]
+    fn existing_state_and_new_theme_sidebar_preferences_round_trip() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("workspace.json");
+        fs::write(&path, r#"{"recent":[]}"#).unwrap();
+        let mut state = Workspace::load(&path).unwrap();
+        assert_eq!(state.theme, Theme::Dark);
+        assert!(state.sidebar.visible);
+        assert!(state.sidebar.is_open(RefGroup::Local));
+        state.theme = state.theme.toggle();
+        state.sidebar.visible = false;
+        state.sidebar.toggle(RefGroup::Origin);
+        state.save(&path).unwrap();
+        let state = Workspace::load(&path).unwrap();
+        assert_eq!(state.theme, Theme::Light);
+        assert!(!state.sidebar.visible);
+        assert!(!state.sidebar.is_open(RefGroup::Origin));
+        assert!(state.sidebar.is_open(RefGroup::Tags));
+        assert_ne!(
+            state.theme.palette().background,
+            Theme::Dark.palette().background
+        );
     }
 }

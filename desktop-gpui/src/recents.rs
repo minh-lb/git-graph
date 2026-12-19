@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use git_graph::desktop::RepositoryView;
 use gpui::{Context, IntoElement, div, prelude::*, px, rgb};
 
-use super::{Desktop, Loaded, MUTED, PANEL, button, workspace::Workspace};
+use super::{Desktop, Loaded, button, workspace::Workspace};
 
 impl Desktop {
     pub(super) fn load_workspace(&mut self) {
@@ -40,7 +40,7 @@ impl Desktop {
         }
     }
 
-    fn save_workspace(&mut self) {
+    pub(super) fn save_workspace(&mut self) {
         if let Some(path) = &self.workspace_file {
             self.workspace_notice = self
                 .workspace
@@ -77,21 +77,22 @@ impl Desktop {
     }
 
     pub(super) fn recents_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.workspace.theme.palette();
         let mut list = div()
             .id("recent-repositories")
             .p_4()
-            .bg(rgb(PANEL))
+            .bg(rgb(palette.panel))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .child("Recent repositories");
         if let Some(warning) = &self.workspace_notice {
-            list = list.child(div().text_color(rgb(MUTED)).child(warning.clone()));
+            list = list.child(div().text_color(rgb(palette.muted)).child(warning.clone()));
         }
         if self.workspace.entries().is_empty() {
             list = list.child(
                 div()
-                    .text_color(rgb(MUTED))
+                    .text_color(rgb(palette.muted))
                     .child("Choose a local Git repository to view its history."),
             );
         }
@@ -121,7 +122,7 @@ impl Desktop {
                             .flex_1()
                             .min_w(px(0.))
                             .truncate()
-                            .text_color(rgb(MUTED))
+                            .text_color(rgb(palette.muted))
                             .child(recent.path.to_string_lossy().into_owned()),
                     )
                     .child(

@@ -23,10 +23,7 @@ use gpui::{
 use gpui_base::input::{InputEvent, Textarea, TextareaState};
 use std::{collections::BTreeSet, sync::Arc};
 
-const PANEL: u32 = 0x1b2028;
-const ACCENT: u32 = 0x8bdbc7;
-const MUTED: u32 = 0x9caaba;
-const LANES: [u32; 6] = [0x8bdbc7, 0x82aaff, 0xefb66c, 0xc6a0f6, 0xf08792, 0x6ec7de];
+use workspace::{RefGroup, Theme};
 
 enum Loaded {
     Repository(Arc<RepositoryView>),
@@ -95,6 +92,22 @@ struct Desktop {
 }
 
 impl Desktop {
+    fn apply_input_theme(&self, cx: &mut App) {
+        let theme = gpui_base::Theme::global_mut(cx);
+        let (appearance, colors) = match self.workspace.theme {
+            Theme::Dark => (
+                gpui_base::ThemeAppearance::Dark,
+                gpui_base::ColorTokens::dark(),
+            ),
+            Theme::Light => (
+                gpui_base::ThemeAppearance::Light,
+                gpui_base::ColorTokens::light(),
+            ),
+        };
+        theme.appearance = appearance;
+        theme.tokens.colors = colors;
+    }
+
     fn finish(&mut self, result: Result<Loaded, String>, cx: &mut Context<Self>) {
         self.busy = false;
         match result {
@@ -252,6 +265,7 @@ impl Desktop {
         comparison: Arc<BranchComparison>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let palette = self.workspace.theme.palette();
         let data = &comparison.data;
         let mut summary = div()
             .id("comparison-results")
@@ -261,7 +275,7 @@ impl Desktop {
             .p_2()
             .child(
                 div()
-                    .text_color(rgb(ACCENT))
+                    .text_color(rgb(palette.accent))
                     .child(format!("{} → {}", comparison.base, comparison.target)),
             )
             .child(format!("Merge base · {}", data.merge_base));
@@ -389,6 +403,7 @@ impl Desktop {
     }
 
     fn working_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.workspace.theme.palette();
         let status = div().flex().items_center().gap_2().child(
             button("working", "Working Changes")
                 .on_click(cx.listener(|view, _, _, cx| view.load_working(cx))),
@@ -452,7 +467,7 @@ impl Desktop {
         let mut panel = div()
             .flex()
             .flex_col()
-            .bg(rgb(PANEL))
+            .bg(rgb(palette.panel))
             .p_2()
             .child(
                 status.child(button("working-close", "Close").on_click(cx.listener(
@@ -526,7 +541,7 @@ impl Desktop {
                     .mt_2()
                     .h(px(62.0))
                     .w_full()
-                    .bg(rgb(0x141920))
+                    .bg(rgb(palette.background))
                     .p_1()
                     .child(Textarea::new(input)),
             )
@@ -541,7 +556,7 @@ impl Desktop {
                     } else {
                         div()
                             .id("commit-disabled")
-                            .text_color(rgb(MUTED))
+                            .text_color(rgb(palette.muted))
                             .px_2()
                             .py_1()
                             .child("Commit staged changes")
@@ -551,11 +566,15 @@ impl Desktop {
                     }),
             );
         if let Some(warning) = &self.draft_warning {
-            panel = panel.child(div().text_color(rgb(MUTED)).child(warning.clone()));
+            panel = panel.child(div().text_color(rgb(palette.muted)).child(warning.clone()));
         }
         if let Some(preview) = &self.working_patch {
             panel = panel
-                .child(div().text_color(rgb(ACCENT)).child(preview.path.clone()))
+                .child(
+                    div()
+                        .text_color(rgb(palette.accent))
+                        .child(preview.path.clone()),
+                )
                 .when(preview.side != Side::Conflict, |panel| {
                     panel.child(
                         button(
@@ -590,7 +609,7 @@ impl Desktop {
                     uniform_list(
                         "working-diff",
                         preview.rows.len(),
-                        cx.processor(|view, range: std::ops::Range<usize>, _, cx| {
+                        cx.processor(move |view, range: std::ops::Range<usize>, _, cx| {
                             let Some(preview) = &view.working_patch else {
                                 return Vec::new();
                             };
@@ -606,8 +625,8 @@ impl Desktop {
                                         .child(text);
                                     Some(row.when(preview.selectable.contains(&index), |row| {
                                         row.cursor_pointer()
-                                            .when(selected, |row| row.bg(rgb(0x23443f)))
-                                            .hover(|row| row.text_color(rgb(ACCENT)))
+                                            .when(selected, |row| row.bg(rgb(palette.selection)))
+                                            .hover(|row| row.text_color(rgb(palette.accent)))
                                             .on_click(cx.listener(move |view, _, _, cx| {
                                                 if let Some(preview) = &mut view.working_patch {
                                                     if !preview.selected.remove(&index) {
@@ -679,15 +698,30 @@ fn button(
 ) -> gpui::Stateful<Div> {
     div()
         .id(id)
+        .role(gpui::Role::Button)
         .px_2()
         .py_1()
         .rounded_md()
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(0x313e4c)))
+        .hover(|style| style.opacity(0.8))
         .child(text.into())
 }
 
-fn graph(cells: Vec<u8>, width: f32) -> impl IntoElement {
+struct TooltipLabel(&'static str, workspace::Palette);
+
+impl Render for TooltipLabel {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(self.1.panel))
+            .text_color(rgb(self.1.foreground))
+            .child(self.0)
+    }
+}
+
+fn graph(cells: Vec<u8>, width: f32, lanes: [u32; 6]) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
@@ -697,7 +731,7 @@ fn graph(cells: Vec<u8>, width: f32) -> impl IntoElement {
                     continue;
                 }
                 let x = bounds.origin.x + px(8.0 + lane as f32 * 14.0);
-                let color = rgb(LANES[lane % LANES.len()]);
+                let color = rgb(lanes[lane % lanes.len()]);
                 let mut line = |x, y, w, h| {
                     window.paint_quad(fill(
                         Bounds {
@@ -744,6 +778,18 @@ fn graph(cells: Vec<u8>, width: f32) -> impl IntoElement {
 
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.workspace.theme.palette();
+        let light = self.workspace.theme == Theme::Light;
+        let theme_hint = if light {
+            "Switch to dark mode"
+        } else {
+            "Switch to light mode"
+        };
+        let sidebar_hint = if self.workspace.sidebar.visible {
+            "Hide branch sidebar"
+        } else {
+            "Show branch sidebar"
+        };
         let title = launch::title(self.repository.as_ref().map(|repo| repo.path()));
         if title != self.window_title {
             window.set_window_title(&title);
@@ -753,16 +799,56 @@ impl Render for Desktop {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(0x141920))
-            .text_color(rgb(0xdde6ef))
+            .bg(rgb(palette.background))
+            .text_color(rgb(palette.foreground))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_3()
                     .p_2()
-                    .bg(rgb(PANEL))
-                    .child(div().text_color(rgb(ACCENT)).child("Git Graph"))
+                    .bg(rgb(palette.panel))
+                    .child(div().text_color(rgb(palette.accent)).child("Git Graph"))
+                    .child(
+                        button("theme-switch", if light { "☾" } else { "☀" })
+                            .role(gpui::Role::Switch)
+                            .aria_label("Light mode")
+                            .aria_toggled(if light {
+                                gpui::Toggled::True
+                            } else {
+                                gpui::Toggled::False
+                            })
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| TooltipLabel(theme_hint, palette)).into()
+                            })
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.workspace.theme = view.workspace.theme.toggle();
+                                view.apply_input_theme(cx);
+                                view.save_workspace();
+                                cx.notify();
+                            })),
+                    )
+                    .when(self.repository.is_some() && !self.showing_recents, |bar| {
+                        bar.child(
+                            button(
+                                "toggle-sidebar",
+                                if self.workspace.sidebar.visible {
+                                    "◧"
+                                } else {
+                                    "▣"
+                                },
+                            )
+                            .aria_label(sidebar_hint)
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| TooltipLabel(sidebar_hint, palette)).into()
+                            })
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.workspace.sidebar.visible = !view.workspace.sidebar.visible;
+                                view.save_workspace();
+                                cx.notify();
+                            })),
+                        )
+                    })
                     .child(
                         button("open", "Open Repository…")
                             .on_click(cx.listener(|view, _, _, cx| view.open(cx))),
@@ -792,10 +878,20 @@ impl Render for Desktop {
                     }),
             );
         if let Some(notice) = &self.notice {
-            layout = layout.child(div().p_2().text_color(rgb(ACCENT)).child(notice.clone()));
+            layout = layout.child(
+                div()
+                    .p_2()
+                    .text_color(rgb(palette.accent))
+                    .child(notice.clone()),
+            );
         }
         if let Some(error) = &self.error {
-            layout = layout.child(div().p_2().text_color(rgb(0xffa0a8)).child(error.clone()));
+            layout = layout.child(
+                div()
+                    .p_2()
+                    .text_color(rgb(palette.danger))
+                    .child(error.clone()),
+            );
         }
         if self.showing_recents || self.repository.is_none() {
             return layout.child(self.recents_panel(cx));
@@ -811,11 +907,11 @@ impl Render for Desktop {
             .flex()
             .flex_col()
             .overflow_y_scroll()
-            .bg(rgb(PANEL))
+            .bg(rgb(palette.panel))
             .p_2()
             .child(
                 div()
-                    .text_color(rgb(ACCENT))
+                    .text_color(rgb(palette.accent))
                     .child(format!("HEAD · {}", repo.view.head)),
             )
             .child(button("all", "All branches").on_click(cx.listener({
@@ -875,39 +971,69 @@ impl Render for Desktop {
             CompareMode::PickBase => {
                 sidebar = sidebar.child(
                     div()
-                        .text_color(rgb(ACCENT))
+                        .text_color(rgb(palette.accent))
                         .child("Select the base branch"),
                 )
             }
             CompareMode::PickTarget(index) => {
-                sidebar = sidebar.child(div().text_color(rgb(ACCENT)).child(format!(
+                sidebar = sidebar.child(div().text_color(rgb(palette.accent)).child(format!(
                     "Base: {} · Select another branch",
                     repo.view.refs[index].name
                 )));
             }
             _ => {}
         }
-        for (index, reference) in repo.view.refs.iter().enumerate() {
-            if reference.kind == "tag" {
-                sidebar = sidebar.child(
-                    div()
-                        .px_2()
-                        .text_color(rgb(MUTED))
-                        .child(format!("◇ {}", reference.name)),
-                );
+        for group in RefGroup::ALL {
+            let items = repo
+                .view
+                .refs
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.kind == group.kind());
+            let count = items.clone().count();
+            let expanded = self.workspace.sidebar.is_open(group);
+            sidebar = sidebar.child(
+                button(
+                    ("ref-group", group as usize),
+                    format!(
+                        "{} {} ({count})",
+                        if expanded { "▾" } else { "▸" },
+                        group.title()
+                    ),
+                )
+                .aria_expanded(expanded)
+                .aria_label(group.title())
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.workspace.sidebar.toggle(group);
+                    view.save_workspace();
+                    cx.notify();
+                })),
+            );
+            if !expanded {
                 continue;
             }
-            let repo = repo.clone();
-            sidebar = sidebar.child(
-                button(("ref", index), reference.name.clone())
-                    .when(
-                        if comparing { matches!(self.comparison, CompareMode::PickTarget(base) if base == index) } else { repo.selected_branch() == Some(index) },
-                        |row| row.text_color(rgb(ACCENT)),
-                    )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.select_branch(repo.clone(), index, cx);
-                    })),
-            );
+            for (index, reference) in items {
+                if reference.kind == "tag" {
+                    sidebar = sidebar.child(
+                        div()
+                            .px_2()
+                            .text_color(rgb(palette.muted))
+                            .child(format!("◇ {}", reference.name)),
+                    );
+                    continue;
+                }
+                let repo = repo.clone();
+                sidebar = sidebar.child(
+                    button(("ref", index), reference.name.clone())
+                        .when(
+                            if comparing { matches!(self.comparison, CompareMode::PickTarget(base) if base == index) } else { repo.selected_branch() == Some(index) },
+                            |row| row.text_color(rgb(palette.accent)),
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.select_branch(repo.clone(), index, cx);
+                        })),
+                );
+            }
         }
         if let Some(index) = repo.selected_branch().filter(|&index| {
             repo.view
@@ -955,7 +1081,7 @@ impl Render for Desktop {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(graph(row.cells.clone(), width));
+                            .child(graph(row.cells.clone(), width, palette.lanes));
                         if let Some(commit) = row.commit.and_then(|i| repo.view.commits.get(i)) {
                             let active = view
                                 .selected
@@ -965,8 +1091,8 @@ impl Render for Desktop {
                             let repo = repo.clone();
                             item = item
                                 .cursor_pointer()
-                                .hover(|row| row.bg(rgb(PANEL)))
-                                .when(active, |row| row.bg(rgb(0x23443f)))
+                                .hover(|row| row.bg(rgb(palette.panel)))
+                                .when(active, |row| row.bg(rgb(palette.selection)))
                                 .child(
                                     div()
                                         .flex_1()
@@ -978,13 +1104,13 @@ impl Render for Desktop {
                                     div()
                                         .w(px(110.0))
                                         .truncate()
-                                        .text_color(rgb(MUTED))
+                                        .text_color(rgb(palette.muted))
                                         .child(commit.author.clone()),
                                 )
                                 .child(
                                     div()
                                         .w(px(110.0))
-                                        .text_color(rgb(MUTED))
+                                        .text_color(rgb(palette.muted))
                                         .child(commit.date.clone()),
                                 )
                                 .on_click(cx.listener(move |view, _, _, cx| {
@@ -995,8 +1121,11 @@ impl Render for Desktop {
                                     });
                                 }));
                         } else {
-                            item = item
-                                .child(div().text_color(rgb(MUTED)).child(row.limits.join(" · ")));
+                            item = item.child(
+                                div()
+                                    .text_color(rgb(palette.muted))
+                                    .child(row.limits.join(" · ")),
+                            );
                         }
                         item
                     })
@@ -1019,7 +1148,7 @@ impl Render for Desktop {
                 .max_h(px(240.0))
                 .overflow_y_scroll()
                 .p_2()
-                .bg(rgb(PANEL))
+                .bg(rgb(palette.panel))
                 .child(detail.message.clone())
                 .child(
                     div().flex().gap_2().children(
@@ -1081,7 +1210,7 @@ impl Render for Desktop {
                     .id("patch")
                     .max_h(px(260.0))
                     .overflow_y_scroll()
-                    .bg(rgb(PANEL))
+                    .bg(rgb(palette.panel))
                     .p_2()
                     .child(
                         button("close-patch", format!("Close diff · {path}")).on_click(
@@ -1101,7 +1230,9 @@ impl Render for Desktop {
                 .flex_1()
                 .min_h_0()
                 .flex()
-                .child(sidebar)
+                .when(self.workspace.sidebar.visible, |layout| {
+                    layout.child(sidebar)
+                })
                 .child(history),
         )
     }
@@ -1121,6 +1252,7 @@ fn main() {
                 cx.new(|cx| {
                     let mut desktop = Desktop::default();
                     desktop.load_workspace();
+                    desktop.apply_input_theme(cx);
                     if let Some(path) = path {
                         desktop.load_repository_path(path, cx);
                     }

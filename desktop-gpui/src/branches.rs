@@ -2,7 +2,7 @@ use git_graph::{desktop::BranchEdit, git::branches::BranchTarget};
 use gpui::{Context, Entity, IntoElement, Window, div, prelude::*, rgb};
 use gpui_base::input::{Input, InputState};
 
-use super::{ACCENT, Desktop, Loaded, PANEL, button};
+use super::{Desktop, Loaded, button};
 
 pub(super) enum BranchForm {
     Create {
@@ -118,13 +118,14 @@ impl Desktop {
     }
 
     pub(super) fn branch_panel(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let palette = self.workspace.theme.palette();
         let form = self.branch_form.as_ref()?;
         let panel = div()
             .flex()
             .items_center()
             .gap_2()
             .p_2()
-            .bg(rgb(PANEL))
+            .bg(rgb(palette.panel))
             .child(button("branch-form-cancel", "Cancel").on_click(cx.listener(
                 |view, _, _, cx| {
                     if !view.busy {
@@ -139,7 +140,7 @@ impl Desktop {
                 target,
                 input,
             } => panel
-                .child(div().text_color(rgb(ACCENT)).child(format!(
+                .child(div().text_color(rgb(palette.accent)).child(format!(
                     "Create {} branch at {}",
                     if *target == BranchTarget::Origin {
                         "origin"
@@ -169,7 +170,7 @@ impl Desktop {
                         Change::Delete => format!("Delete {scope} branch {name}?"),
                     };
                     panel
-                        .child(div().text_color(rgb(ACCENT)).child(label))
+                        .child(div().text_color(rgb(palette.accent)).child(label))
                         .child(
                             button("branch-change-confirm", "Confirm branch change").on_click(
                                 cx.listener(|view, _, _, cx| view.change_branch(None, cx)),
