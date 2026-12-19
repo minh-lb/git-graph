@@ -47,6 +47,7 @@ while (( SECONDS < deadline )); do
         # Title assignment is synchronous with layout, not presentation. Poll
         # actual capture until the GPU has presented a non-blank window.
         if import -window "$window" "$screenshot" 2>/dev/null; then
+            kill -0 "$pid" 2>/dev/null || fail "GPUI exited before rendering its repository."
             colors=$(identify -format '%k' "$screenshot")
             if [[ $colors =~ ^[0-9]+$ ]] && (( colors >= 16 )); then
                 echo "GPUI rendered the disposable Git history in a native X11 window ($colors colors)."
