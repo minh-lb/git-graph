@@ -1,0 +1,451 @@
+use git_graph::{
+    desktop::RepositoryView,
+    explorer::{Detail, Patch},
+    git::process::GitRunner,
+};
+use gpui::{
+    App, Bounds, Context, Div, PathPromptOptions, Window, WindowBounds, WindowOptions, canvas, div,
+    fill, point, prelude::*, px, rgb, size, uniform_list,
+};
+use std::sync::Arc;
+
+const PANEL: u32 = 0x1b2028;
+const ACCENT: u32 = 0x8bdbc7;
+const MUTED: u32 = 0x9caaba;
+const LANES: [u32; 6] = [0x8bdbc7, 0x82aaff, 0xefb66c, 0xc6a0f6, 0xf08792, 0x6ec7de];
+
+enum Loaded {
+    Repository(Arc<RepositoryView>),
+    Commit(String, Detail),
+    Patch(String, Patch),
+}
+
+#[derive(Default)]
+struct Desktop {
+    repository: Option<Arc<RepositoryView>>,
+    selected: Option<(String, Detail)>,
+    patch: Option<(String, Patch)>,
+    busy: bool,
+    error: Option<String>,
+}
+
+impl Desktop {
+    fn finish(&mut self, result: Result<Loaded, String>, cx: &mut Context<Self>) {
+        self.busy = false;
+        match result {
+            Ok(Loaded::Repository(repository)) => {
+                self.repository = Some(repository);
+                self.selected = None;
+                self.patch = None;
+            }
+            Ok(Loaded::Commit(id, detail)) => {
+                self.selected = Some((id, detail));
+                self.patch = None;
+            }
+            Ok(Loaded::Patch(path, patch)) => self.patch = Some((path, patch)),
+            Err(error) => self.error = Some(error),
+        }
+        cx.notify();
+    }
+
+    fn work(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&GitRunner) -> Result<Loaded, git_graph::error::Error> + Send + 'static,
+    ) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            GitRunner::resolve_desktop()
+                .and_then(|runner| f(&runner))
+                .map_err(|error| error.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |view, cx| view.finish(result, cx));
+        })
+        .detach();
+    }
+
+    fn open(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let response = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Open a Git repository".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let chosen = response.await;
+            let _ = this.update(cx, |view, cx| {
+                view.busy = false;
+                match chosen {
+                    Ok(Ok(Some(mut paths))) => {
+                        if let Some(path) = paths.pop() {
+                            view.work(cx, move |runner| {
+                                RepositoryView::open(runner, &path)
+                                    .map(|repo| Loaded::Repository(Arc::new(repo)))
+                            });
+                        }
+                    }
+                    Ok(Ok(None)) => (),
+                    Ok(Err(error)) => view.error = Some(error.to_string()),
+                    Err(_) => view.error = Some("Could not open the repository picker.".into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+fn button(
+    id: impl Into<gpui::ElementId>,
+    text: impl Into<gpui::SharedString>,
+) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(0x313e4c)))
+        .child(text.into())
+}
+
+fn graph(cells: Vec<u8>, width: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let middle = bounds.origin.y + bounds.size.height / 2.0;
+            for (lane, bits) in cells.into_iter().enumerate() {
+                if bits == 0 {
+                    continue;
+                }
+                let x = bounds.origin.x + px(8.0 + lane as f32 * 14.0);
+                let color = rgb(LANES[lane % LANES.len()]);
+                let mut line = |x, y, w, h| {
+                    window.paint_quad(fill(
+                        Bounds {
+                            origin: point(x, y),
+                            size: size(w, h),
+                        },
+                        color,
+                    ));
+                };
+                let half = bounds.size.height / 2.0;
+                if bits & 1 != 0 {
+                    line(x, bounds.origin.y, px(2.0), half);
+                }
+                if bits & 2 != 0 {
+                    line(x, middle, px(2.0), half);
+                }
+                let crossing = bits & 64 != 0;
+                if bits & 4 != 0 {
+                    line(
+                        x - px(7.0),
+                        middle,
+                        px(if crossing { 4.0 } else { 7.0 }),
+                        px(2.0),
+                    );
+                }
+                if bits & 8 != 0 {
+                    line(
+                        x + px(if crossing { 4.0 } else { 0.0 }),
+                        middle,
+                        px(if crossing { 3.0 } else { 7.0 }),
+                        px(2.0),
+                    );
+                }
+                if bits & 48 != 0 {
+                    line(x - px(2.0), middle - px(2.0), px(6.0), px(6.0));
+                }
+            }
+        },
+    )
+    .w(px(width))
+    .h(px(28.0))
+    .flex_none()
+}
+
+impl Render for Desktop {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut layout = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(0x141920))
+            .text_color(rgb(0xdde6ef))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .p_2()
+                    .bg(rgb(PANEL))
+                    .child(div().text_color(rgb(ACCENT)).child("Git Graph"))
+                    .child(
+                        button("open", "Open Repository…")
+                            .on_click(cx.listener(|view, _, _, cx| view.open(cx))),
+                    )
+                    .child(if self.busy {
+                        "Loading…"
+                    } else {
+                        "GPUI development build"
+                    }),
+            );
+        if let Some(error) = &self.error {
+            layout = layout.child(div().p_2().text_color(rgb(0xffa0a8)).child(error.clone()));
+        }
+        let Some(repo) = self.repository.clone() else {
+            return layout.child(
+                div()
+                    .p_5()
+                    .text_color(rgb(MUTED))
+                    .child("Choose a local Git repository to view its history."),
+            );
+        };
+        let mut sidebar = div()
+            .id("branches")
+            .w(px(190.0))
+            .h_full()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .bg(rgb(PANEL))
+            .p_2()
+            .child(
+                div()
+                    .text_color(rgb(ACCENT))
+                    .child(format!("HEAD · {}", repo.view.head)),
+            )
+            .child(button("all", "All branches").on_click(cx.listener({
+                let repo = repo.clone();
+                move |view, _, _, cx| {
+                    let repo = repo.clone();
+                    view.work(cx, move |runner| {
+                        repo.branch(runner, None)
+                            .map(|repo| Loaded::Repository(Arc::new(repo)))
+                    });
+                }
+            })))
+            .child(
+                button(
+                    "origin",
+                    if repo.view.include_origin {
+                        "Hide origin"
+                    } else {
+                        "Include origin"
+                    },
+                )
+                .on_click(cx.listener({
+                    let repo = repo.clone();
+                    move |view, _, _, cx| {
+                        let repo = repo.clone();
+                        view.work(cx, move |runner| {
+                            repo.origin(runner, !repo.view.include_origin)
+                                .map(|repo| Loaded::Repository(Arc::new(repo)))
+                        });
+                    }
+                })),
+            );
+        for (index, reference) in repo.view.refs.iter().enumerate() {
+            if reference.kind == "tag" {
+                sidebar = sidebar.child(
+                    div()
+                        .px_2()
+                        .text_color(rgb(MUTED))
+                        .child(format!("◇ {}", reference.name)),
+                );
+                continue;
+            }
+            let repo = repo.clone();
+            sidebar = sidebar.child(
+                button(("ref", index), reference.name.clone())
+                    .when(repo.selected_branch() == Some(index), |row| {
+                        row.text_color(rgb(ACCENT))
+                    })
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        let repo = repo.clone();
+                        view.work(cx, move |runner| {
+                            repo.branch(runner, Some(index))
+                                .map(|repo| Loaded::Repository(Arc::new(repo)))
+                        });
+                    })),
+            );
+        }
+        sidebar = sidebar.child(button("reload", "Refresh history").on_click(cx.listener({
+            let repo = repo.clone();
+            move |view, _, _, cx| {
+                let repo = repo.clone();
+                view.work(cx, move |runner| {
+                    repo.reload(runner)
+                        .map(|repo| Loaded::Repository(Arc::new(repo)))
+                });
+            }
+        })));
+        if repo.view.can_load_older {
+            sidebar = sidebar.child(button("older", "Load older commits").on_click(cx.listener({
+                let repo = repo.clone();
+                move |view, _, _, cx| {
+                    let repo = repo.clone();
+                    view.work(cx, move |runner| {
+                        repo.older(runner)
+                            .map(|repo| Loaded::Repository(Arc::new(repo)))
+                    });
+                }
+            })));
+        }
+        let width = repo.view.lanes.max(1) as f32 * 14.0 + 8.0;
+        let list = uniform_list(
+            "history",
+            repo.view.rows.len(),
+            cx.processor(move |view, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .map(|index| {
+                        let row = &repo.view.rows[index];
+                        let mut item = div()
+                            .id(("row", index))
+                            .h(px(28.0))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(graph(row.cells.clone(), width));
+                        if let Some(commit) = row.commit.and_then(|i| repo.view.commits.get(i)) {
+                            let active = view
+                                .selected
+                                .as_ref()
+                                .is_some_and(|(id, _)| id == &commit.id);
+                            let id = commit.id.clone();
+                            let repo = repo.clone();
+                            item = item
+                                .cursor_pointer()
+                                .hover(|row| row.bg(rgb(PANEL)))
+                                .when(active, |row| row.bg(rgb(0x23443f)))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(commit.subject.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(110.0))
+                                        .truncate()
+                                        .text_color(rgb(MUTED))
+                                        .child(commit.author.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(110.0))
+                                        .text_color(rgb(MUTED))
+                                        .child(commit.date.clone()),
+                                )
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    let (repo, id) = (repo.clone(), id.clone());
+                                    view.work(cx, move |runner| {
+                                        repo.detail(runner, &id)
+                                            .map(|detail| Loaded::Commit(id, detail))
+                                    });
+                                }));
+                        } else {
+                            item = item
+                                .child(div().text_color(rgb(MUTED)).child(row.limits.join(" · ")));
+                        }
+                        item
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .flex_1()
+        .min_h_0();
+        let mut history = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(list);
+        if let (Some((id, detail)), Some(repo)) = (&self.selected, &self.repository) {
+            let mut body = div()
+                .id("details")
+                .max_h(px(240.0))
+                .overflow_y_scroll()
+                .p_2()
+                .bg(rgb(PANEL))
+                .child(detail.message.clone());
+            if let Some(error) = &detail.files_error {
+                body = body.child(error.clone());
+            }
+            for (index, file) in detail.files.iter().enumerate() {
+                let (repo, id, path) = (repo.clone(), id.clone(), file.path.clone());
+                body = body.child(
+                    button(("file", index), format!("{}  {}", file.status, path)).on_click(
+                        cx.listener(move |view, _, _, cx| {
+                            let (repo, id, path) = (repo.clone(), id.clone(), path.clone());
+                            view.work(cx, move |runner| {
+                                repo.patch(runner, &id, index)
+                                    .map(|patch| Loaded::Patch(path, patch))
+                            });
+                        }),
+                    ),
+                );
+            }
+            history = history.child(body);
+        }
+        if let Some((path, patch)) = &self.patch {
+            history = history.child(
+                div()
+                    .id("patch")
+                    .max_h(px(260.0))
+                    .overflow_y_scroll()
+                    .bg(rgb(PANEL))
+                    .p_2()
+                    .child(
+                        button("close-patch", format!("Close diff · {path}")).on_click(
+                            cx.listener(|view, _, _, cx| {
+                                view.patch = None;
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .when(patch.truncated, |panel| panel.child("Diff truncated"))
+                    .when(patch.binary, |panel| panel.child("Binary file"))
+                    .child(div().whitespace_nowrap().child(patch.text.clone())),
+            );
+        }
+        layout.child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(sidebar)
+                .child(history),
+        )
+    }
+}
+
+fn main() {
+    gpui_platform::application().run(|cx: &mut App| {
+        let bounds = Bounds::centered(None, size(px(1200.), px(760.)), cx);
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            |_, cx| cx.new(|_| Desktop::default()),
+        )
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}

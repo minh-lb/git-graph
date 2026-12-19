@@ -1,0 +1,52 @@
+//! Frontend-independent history snapshot and its matching validated Explorer.
+use std::path::Path;
+
+use crate::{
+    error::Error,
+    explorer::{Detail, Explorer, Patch, View},
+    git::process::GitRunner,
+};
+
+pub struct RepositoryView {
+    explorer: Explorer,
+    pub view: View,
+}
+
+impl RepositoryView {
+    fn snapshot(explorer: Explorer) -> Result<Self, Error> {
+        let view = explorer.view()?;
+        Ok(Self { explorer, view })
+    }
+
+    pub fn open(runner: &GitRunner, path: &Path) -> Result<Self, Error> {
+        Self::snapshot(Explorer::open(runner, path, None)?)
+    }
+
+    pub fn reload(&self, runner: &GitRunner) -> Result<Self, Error> {
+        Self::snapshot(self.explorer.reload(runner)?)
+    }
+
+    pub fn older(&self, runner: &GitRunner) -> Result<Self, Error> {
+        Self::snapshot(self.explorer.load_older(runner)?)
+    }
+
+    pub fn branch(&self, runner: &GitRunner, index: Option<usize>) -> Result<Self, Error> {
+        Self::snapshot(self.explorer.rescope(runner, index)?)
+    }
+
+    pub fn origin(&self, runner: &GitRunner, include: bool) -> Result<Self, Error> {
+        Self::snapshot(self.explorer.set_origin(runner, include)?)
+    }
+
+    pub fn detail(&self, runner: &GitRunner, commit: &str) -> Result<Detail, Error> {
+        self.explorer.detail(runner, commit)
+    }
+
+    pub fn patch(&self, runner: &GitRunner, commit: &str, file: usize) -> Result<Patch, Error> {
+        self.explorer.patch(runner, commit, file)
+    }
+
+    pub fn selected_branch(&self) -> Option<usize> {
+        self.explorer.scope_index()
+    }
+}

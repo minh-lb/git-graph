@@ -61,3 +61,15 @@ scripts/demo-linux.sh src-tauri/target/debug/git-graph-desktop /tmp/git-graph-de
 ```
 
 Install WebKitWebDriver, Xvfb, xauth, xdotool, FFmpeg, and DejaVu Sans on the Linux test machine. Native CI validates the walkthrough; only the explicitly enabled merged-build handoff produces an encrypted artifact.
+
+## GPUI migration build
+
+The separate Rust desktop target is for migration testing. It does not replace the released installer until the Git workflows and native packages reach parity.
+
+After installing Rust stable and the native libraries listed in `.github/workflows/verify-gpui.yml`, run:
+
+```sh
+cargo run --locked --manifest-path desktop-gpui/Cargo.toml
+```
+
+Use **Open Repository…** with a disposable Git checkout. This build covers native folder selection, virtualized history, branch scope and commit/file preview. The existing installer remains the supported way to use the full application.
