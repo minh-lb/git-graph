@@ -99,6 +99,23 @@ impl Desktop {
                 );
             }
         }
+        let conflict = self
+            .working_patch
+            .as_ref()
+            .is_some_and(|preview| preview.side == Side::Conflict);
+        if conflict {
+            header = header
+                .child(
+                    button("open-conflict-editor", "Open text editor")
+                        .when(self.busy, |button| button.opacity(0.5))
+                        .on_click(cx.listener(|view, _, _, cx| view.open_conflict_editor(cx))),
+                )
+                .child(
+                    button("refresh-conflict", "Refresh Working Changes")
+                        .when(self.busy, |button| button.opacity(0.5))
+                        .on_click(cx.listener(|view, _, _, cx| view.load_working(cx))),
+                );
+        }
         // Stable column widths keep separately virtualized rows aligned. Byte
         // length is a conservative bound for ordinary monospaced code.
         let pane_width = px((rows.columns as f32 * 9.0 + 16.0).min(65_536.0))
@@ -193,6 +210,10 @@ impl Desktop {
                     .flex()
                     .flex_col()
                     .child(header)
+                    .when(conflict, |pane| pane.child(div().px_2().py_1().text_color(rgb(palette.muted))
+                        .child("Resolve and save the file in your editor. Stage it using Git, then refresh here. Use Git or another tool for deleted or non-text files.")))
+                    .children(self.notice.as_ref().map(|text| div().px_2().py_1().text_color(rgb(palette.accent)).child(text.clone())))
+                    .children(self.error.as_ref().map(|text| div().px_2().py_1().text_color(rgb(palette.danger)).child(text.clone())))
                     .when(binary, |pane| pane.child(div().px_2().child("Binary file")))
                     .when(truncated, |pane| {
                         pane.child(div().px_2().child("Diff truncated"))

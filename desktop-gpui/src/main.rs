@@ -36,6 +36,7 @@ enum Loaded {
     Working(Arc<WorkingTree>),
     WorkingApplied(Result<WorkingTree, git_graph::error::Error>),
     WorkingPatch(WorkingPreview),
+    ConflictEditorOpened,
     Compared(Arc<BranchComparison>),
     Committed(Box<CommitOutcome>),
     SyncStatus(Arc<SyncSnapshot>),
@@ -162,6 +163,11 @@ impl Desktop {
                 }
             },
             Ok(Loaded::WorkingPatch(preview)) => self.working_patch = Some(preview),
+            Ok(Loaded::ConflictEditorOpened) => {
+                self.notice =
+                    Some("Editor requested. Save and stage the resolution in Git, then refresh Working Changes.".into());
+            }
+
             Ok(Loaded::Compared(comparison)) => {
                 self.comparison = CompareMode::Results(comparison);
                 self.patch = None;
@@ -358,6 +364,19 @@ impl Desktop {
         }
     }
 
+    fn open_conflict_editor(&mut self, cx: &mut Context<Self>) {
+        let (Some(tree), Some(preview)) = (self.working.clone(), &self.working_patch) else {
+            return;
+        };
+        if preview.side == Side::Conflict {
+            let entry = preview.id;
+            self.work(cx, move |runner| {
+                tree.open_conflict_editor(runner, entry)?;
+                Ok(Loaded::ConflictEditorOpened)
+            });
+        }
+    }
+
     fn apply_working(&mut self, partial: bool, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -490,6 +509,24 @@ impl Desktop {
                 ))),
             )
             .child(entries);
+        let conflicts = tree
+            .view()
+            .entries
+            .iter()
+            .filter(|entry| entry.side == Side::Conflict)
+            .count();
+        if conflicts > 0 {
+            let count = if conflicts == 1 {
+                "1 unresolved conflict".to_owned()
+            } else {
+                format!("{conflicts} unresolved conflicts")
+            };
+            panel = panel.child(div().text_color(rgb(palette.danger)).child(count));
+        } else if let Some(operation) = tree.view().operation {
+            panel = panel.child(div().text_color(rgb(palette.muted)).child(format!(
+                "Git {operation} is in progress. Continue it using Git."
+            )));
+        }
         if self.commit_message.is_none() {
             let storage = drafts::Drafts::open().zip(
                 self.repository

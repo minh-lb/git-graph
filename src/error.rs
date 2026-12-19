@@ -33,6 +33,8 @@ pub enum Error {
     Cancelled,
     #[error("resource limit exceeded: {0}")]
     ResourceLimit(&'static str),
+    #[error("{0}")]
+    EditorUnavailable(&'static str),
     #[error(transparent)]
     Io(#[from] io::Error),
 }

@@ -43,6 +43,22 @@ git -C "$repo" branch topic HEAD~4
 git -C "$repo" tag v0.0.1 HEAD~8
 if [[ $journey == review ]]; then
     printf 'Stage candidate alpha\nLeave candidate beta\n' >>"$repo/history.txt"
+elif [[ $journey == conflict ]]; then
+    printf 'Common base\n' >"$repo/conflict-note.txt"
+    git -C "$repo" add conflict-note.txt
+    git -C "$repo" commit --quiet -m "Conflict fixture"
+    git -C "$repo" switch -qc conflict-side
+    printf 'From side\n' >"$repo/conflict-note.txt"
+    git -C "$repo" commit --quiet -am "Side edit"
+    git -C "$repo" switch -q main
+    printf 'From main\n' >"$repo/conflict-note.txt"
+    git -C "$repo" commit --quiet -am "Main edit"
+    merge_status=0
+    git -C "$repo" merge --no-edit conflict-side >"$work/merge.log" 2>&1 || merge_status=$?
+    [[ $merge_status == 1 && $(git -C "$repo" ls-files --unmerged | wc -l) == 3 ]]
+    cp "$repo/conflict-note.txt" "$work/conflict-before"
+    cp "$repo/.git/index" "$work/index-before"
+    git -C "$repo" rev-parse HEAD >"$work/head-before"
 fi
 
 mkdir -p "$XDG_STATE_HOME/git-graph"
@@ -134,6 +150,36 @@ PYTHON
     echo "GPUI found the fixture commit using Ctrl+F, opened its details using Enter, and showed its file diff."
 }
 
+review_conflict() {
+    timeout 5 xdotool windowfocus --sync "$window"
+    click_text "Working Changes"
+    wait_text "1 unresolved conflict" "l unresolved conflict" "I unresolved conflict" >/dev/null ||
+        fail "Working Changes did not report the unresolved conflict."
+    click_text "conflict-note.txt"
+    click_text "Open text editor"
+    local until=$((SECONDS + 20)) candidate editor='' colors
+    local editor_frame="${screenshot%.png}-editor.png"
+    while (( SECONDS < until )); do
+        for candidate in $(xdotool search --onlyvisible --name 'conflict-note[.]txt' || true); do
+            if xprop -id "$candidate" WM_CLASS | grep -Ei 'gnome-text-editor|gedit|kate|mousepad' >/dev/null &&
+                import -window "$candidate" "$editor_frame" 2>/dev/null; then
+                colors=$(identify -format '%k' "$editor_frame")
+                if [[ $colors =~ ^[0-9]+$ ]] && (( colors >= 16 )); then
+                    editor=$candidate
+                    break
+                fi
+            fi
+        done
+        [[ -z $editor ]] || break
+        sleep 0.2
+    done
+    [[ -n $editor ]] || fail "No native text editor opened the selected file."
+    cmp "$repo/conflict-note.txt" "$work/conflict-before" || fail "Opening the editor modified the file."
+    cmp "$repo/.git/index" "$work/index-before" || fail "Opening the editor modified the index."
+    git -C "$repo" rev-parse HEAD | cmp - "$work/head-before" || fail "Opening the editor moved HEAD."
+    echo "GPUI opened the conflict in a native text editor without modifying the file, index, or HEAD."
+}
+
 deadline=$((SECONDS + 30))
 while (( SECONDS < deadline )); do
     kill -0 "$pid" 2>/dev/null || fail "GPUI exited before rendering its repository."
@@ -159,6 +205,8 @@ PYTHON
                 echo "GPUI rendered the disposable Git history in a native X11 window ($theme theme, $colors colors)."
                 if [[ $journey == review ]]; then
                     review_working_changes
+                elif [[ $journey == conflict ]]; then
+                    review_conflict
                 fi
                 exit 0
             fi

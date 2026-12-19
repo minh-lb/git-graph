@@ -371,15 +371,20 @@ fn conflict_editor_target_is_a_live_regular_repository_file() {
     fs::remove_file(&target).unwrap();
     std::os::unix::fs::symlink(outside.path(), &target).unwrap();
     assert!(tree.conflict_editor_target(&runner, entry).is_err());
+    assert!(tree.open_conflict_editor(&runner, entry).is_err());
     fs::remove_file(&target).unwrap();
     assert!(tree.conflict_editor_target(&runner, entry).is_err());
+    assert!(tree.open_conflict_editor(&runner, entry).is_err());
     fs::write(&target, b"binary\0").unwrap();
     assert!(tree.conflict_editor_target(&runner, entry).is_err());
+    assert!(tree.open_conflict_editor(&runner, entry).is_err());
     fs::remove_file(&target).unwrap();
     fs::hard_link(outside.path(), &target).unwrap();
     assert!(tree.conflict_editor_target(&runner, entry).is_err());
+    assert!(tree.open_conflict_editor(&runner, entry).is_err());
     fs::remove_file(&target).unwrap();
     fs::write(&target, "resolved\n").unwrap();
     git(root, &["add", "note.txt"]);
     assert!(tree.conflict_editor_target(&runner, entry).is_err());
+    assert!(tree.open_conflict_editor(&runner, entry).is_err());
 }
