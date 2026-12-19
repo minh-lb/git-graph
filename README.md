@@ -71,4 +71,4 @@ After fetching, **Preview cleanup** selects candidates merged into the chosen ba
 
 [Build from source and run tests](docs/development.md) · [Performance report](docs/performance.md)
 
-[Desktop design](docs/superpowers/specs/2026-12-17-desktop-design.md) · [UI reference](https://github.com/mhutchie/vscode-git-graph)
+[Desktop design](docs/superpowers/specs/2026-12-17-desktop-design.md)
