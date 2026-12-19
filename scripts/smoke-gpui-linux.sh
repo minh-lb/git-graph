@@ -148,6 +148,38 @@ PYTHON
     wait_text "Search verified marker" >/dev/null || fail "The opened commit did not show the expected file diff."
     cp "$frame" "$prefix-search-diff.png"
     echo "GPUI found the fixture commit using Ctrl+F, opened its details using Enter, and showed its file diff."
+
+    xdotool key Escape
+    wait_text "Find commits" >/dev/null || fail "Commit diff did not close before resizing."
+    # The clean workspace starts at 190 px; the 6 px splitter follows it.
+    xdotool mousemove --window "$window" 193 330 mousedown 1 \
+        sleep 0.25 mousemove --window "$window" 313 330 sleep 0.5 mouseup 1
+    local until=$((SECONDS + 8))
+    while ! python3 - "$workspace" <<'PYTHON'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as file:
+    width = json.load(file).get("sidebar", {}).get("preferred_width", 190)
+    sys.exit(0 if 300 <= width <= 320 else 1)
+PYTHON
+    do
+        (( SECONDS < until )) || fail "Dragging the sidebar splitter did not persist the new width."
+        sleep 0.2
+    done
+    import -window "$window" "$prefix-sidebar.png"
+    xdotool key Home
+    until=$((SECONDS + 8))
+    while ! python3 - "$workspace" <<'PYTHON'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as file:
+    sys.exit(0 if json.load(file)["sidebar"]["preferred_width"] == 190 else 1)
+PYTHON
+    do
+        (( SECONDS < until )) || fail "Home did not restore the default sidebar width."
+        sleep 0.2
+    done
+    echo "GPUI dragged the sidebar wider, persisted the width, and reset it with Home."
 }
 
 review_conflict() {

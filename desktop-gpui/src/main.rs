@@ -7,6 +7,7 @@ mod launch;
 mod recents;
 mod search;
 mod search_panel;
+mod sidebar_resize;
 mod sync;
 mod workspace;
 
@@ -79,6 +80,8 @@ struct Desktop {
     patch: Option<(String, Patch, diff_rows::DiffRows)>,
     diff_focus: Option<gpui::FocusHandle>,
     root_focus: Option<gpui::FocusHandle>,
+    splitter_focus: Option<gpui::FocusHandle>,
+    sidebar_drag: Option<sidebar_resize::SidebarDrag>,
     history_scroll: gpui::UniformListScrollHandle,
     search: Option<search_panel::SearchPanel>,
     working: Option<Arc<WorkingTree>>,
@@ -772,6 +775,15 @@ impl Render for Desktop {
         }
         let mut layout = div()
             .track_focus(root_focus)
+            .on_mouse_move(cx.listener(Desktop::drag_sidebar))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(Desktop::finish_sidebar_drag),
+            )
+            .on_mouse_up_out(
+                gpui::MouseButton::Left,
+                cx.listener(Desktop::finish_sidebar_drag),
+            )
             .size_full()
             .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
@@ -830,6 +842,7 @@ impl Render for Desktop {
                                 cx.new(|_| TooltipLabel(sidebar_hint, palette)).into()
                             })
                             .on_click(cx.listener(|view, _, _, cx| {
+                                view.sidebar_drag = None;
                                 view.workspace.sidebar.visible = !view.workspace.sidebar.visible;
                                 view.save_workspace();
                                 cx.notify();
@@ -897,9 +910,11 @@ impl Render for Desktop {
         layout = layout
             .child(self.sync_panel(repo.clone(), cx))
             .children(self.branch_panel(cx));
+        let sidebar_width = self.sidebar_width(window);
         let mut sidebar = div()
             .id("branches")
-            .w(px(190.0))
+            .w(px(f32::from(sidebar_width)))
+            .flex_none()
             .h_full()
             .flex()
             .flex_col()
@@ -1212,7 +1227,9 @@ impl Render for Desktop {
                 .min_h_0()
                 .flex()
                 .when(self.workspace.sidebar.visible, |layout| {
-                    layout.child(sidebar)
+                    layout
+                        .child(sidebar)
+                        .child(self.sidebar_splitter(sidebar_width, window, cx))
                 })
                 .child(history),
         )

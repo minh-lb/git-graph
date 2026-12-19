@@ -228,6 +228,7 @@ impl RefGroup {
 pub struct Sidebar {
     pub visible: bool,
     closed: [bool; 3],
+    preferred_width: u16,
 }
 
 impl Default for Sidebar {
@@ -235,11 +236,44 @@ impl Default for Sidebar {
         Self {
             visible: true,
             closed: [false; 3],
+            preferred_width: Self::DEFAULT_WIDTH,
         }
     }
 }
 
 impl Sidebar {
+    pub const DEFAULT_WIDTH: u16 = 190;
+
+    pub fn width_bounds(window_width: u16) -> (u16, u16) {
+        let maximum = window_width
+            .saturating_sub(360)
+            .max(window_width / 3)
+            .min(420);
+        (140.min(maximum), maximum)
+    }
+
+    pub fn bounded_width(requested: i32, window_width: u16) -> u16 {
+        let (min, max) = Self::width_bounds(window_width);
+        requested.clamp(min.into(), max.into()) as u16
+    }
+
+    pub fn width(&self, window_width: u16) -> u16 {
+        Self::bounded_width(self.preferred_width.into(), window_width)
+    }
+
+    pub fn set_width(&mut self, requested: i32, window_width: u16) -> bool {
+        let next = Self::bounded_width(requested, window_width);
+        if self.preferred_width == next {
+            return false;
+        }
+        self.preferred_width = next;
+        true
+    }
+
+    pub fn reset_width(&mut self) {
+        self.preferred_width = Self::DEFAULT_WIDTH;
+    }
+
     pub fn is_open(&self, group: RefGroup) -> bool {
         !self.closed[group as usize]
     }
@@ -253,6 +287,27 @@ impl Sidebar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_width_clamps_for_window_without_erasing_the_saved_preference() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("workspace.json");
+        fs::write(&path, r#"{"recent":[],"sidebar":{"visible":true}}"#).unwrap();
+        let mut state = Workspace::load(&path).unwrap();
+        assert_eq!(state.sidebar.preferred_width, 190);
+        assert_eq!(state.sidebar.width(1200), 190);
+        state.sidebar.set_width(350, 1200);
+        assert_eq!(state.sidebar.width(520), 173);
+        assert_eq!(state.sidebar.width(240), 80);
+        assert_eq!(state.sidebar.width(1200), 350);
+        state.save(&path).unwrap();
+        let mut reopened = Workspace::load(&path).unwrap();
+        assert_eq!(reopened.sidebar.width(1200), 350);
+        reopened.sidebar.set_width(2000, 1200);
+        assert_eq!(reopened.sidebar.width(1200), 420);
+        reopened.sidebar.set_width(-10, 1200);
+        assert_eq!(reopened.sidebar.width(1200), 140);
+    }
 
     #[test]
     fn reopened_workspace_keeps_pins_missing_paths_and_branch_scope() {
