@@ -1,7 +1,10 @@
 use git_graph::{
     desktop::RepositoryView,
     explorer::{Detail, Patch},
-    git::process::GitRunner,
+    git::{
+        process::GitRunner,
+        working::{Side, WorkingDiff, WorkingTree},
+    },
 };
 use gpui::{
     App, Bounds, Context, Div, PathPromptOptions, Window, WindowBounds, WindowOptions, canvas, div,
@@ -18,6 +21,16 @@ enum Loaded {
     Repository(Arc<RepositoryView>),
     Commit(String, Detail),
     Patch(String, Patch),
+    Working(Arc<WorkingTree>),
+    WorkingApplied(Result<WorkingTree, git_graph::error::Error>),
+    WorkingPatch(WorkingPreview),
+}
+
+struct WorkingPreview {
+    id: usize,
+    side: Side,
+    path: String,
+    diff: WorkingDiff,
 }
 
 #[derive(Default)]
@@ -25,6 +38,8 @@ struct Desktop {
     repository: Option<Arc<RepositoryView>>,
     selected: Option<(String, Detail)>,
     patch: Option<(String, Patch)>,
+    working: Option<Arc<WorkingTree>>,
+    working_patch: Option<WorkingPreview>,
     busy: bool,
     error: Option<String>,
 }
@@ -35,6 +50,8 @@ impl Desktop {
         match result {
             Ok(Loaded::Repository(repository)) => {
                 self.repository = Some(repository);
+                self.working = None;
+                self.working_patch = None;
                 self.selected = None;
                 self.patch = None;
             }
@@ -43,6 +60,17 @@ impl Desktop {
                 self.patch = None;
             }
             Ok(Loaded::Patch(path, patch)) => self.patch = Some((path, patch)),
+            Ok(Loaded::Working(tree)) => {
+                self.working = Some(tree);
+                self.working_patch = None;
+            }
+            Ok(Loaded::WorkingApplied(result)) => match result {
+                Ok(tree) => self.working = Some(Arc::new(tree)),
+                Err(error) => {
+                    self.error = Some(format!("Index updated. Could not refresh: {error}"))
+                }
+            },
+            Ok(Loaded::WorkingPatch(preview)) => self.working_patch = Some(preview),
             Err(error) => self.error = Some(error),
         }
         cx.notify();
@@ -69,6 +97,143 @@ impl Desktop {
             let _ = this.update(cx, |view, cx| view.finish(result, cx));
         })
         .detach();
+    }
+
+    fn load_working(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        if let Some(repo) = self.repository.clone() {
+            self.working = None;
+            self.working_patch = None;
+            self.work(cx, move |runner| {
+                repo.working(runner)
+                    .map(|tree| Loaded::Working(Arc::new(tree)))
+            });
+        }
+    }
+
+    fn apply_working(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let (Some(repo), Some(tree), Some(preview)) = (
+            self.repository.clone(),
+            self.working.clone(),
+            self.working_patch.take(),
+        ) else {
+            return;
+        };
+        self.working = None;
+        self.work(cx, move |runner| {
+            match preview.side {
+                Side::Staged => tree.unstage(runner, preview.id, &preview.diff.version, None)?,
+                Side::Unstaged | Side::Untracked => {
+                    tree.stage(runner, preview.id, &preview.diff.version, None)?;
+                }
+                Side::Conflict => {
+                    return Err(git_graph::error::Error::CorruptData(
+                        "Resolve the conflict before staging.",
+                    ));
+                }
+            };
+            Ok(Loaded::WorkingApplied(repo.working(runner)))
+        });
+    }
+
+    fn working_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let status = div().flex().items_center().gap_2().child(
+            button("working", "Working Changes")
+                .on_click(cx.listener(|view, _, _, cx| view.load_working(cx))),
+        );
+        let Some(tree) = self.working.clone() else {
+            return status;
+        };
+        let mut entries = div()
+            .id("working-files")
+            .max_h(px(150.0))
+            .overflow_y_scroll()
+            .when(tree.view().entries.is_empty(), |list| {
+                list.child("No working changes")
+            });
+        for entry in &tree.view().entries {
+            let (id, path, side, tree) = (entry.id, entry.path.clone(), entry.side, tree.clone());
+            let group = match side {
+                Side::Staged => "Staged",
+                Side::Unstaged => "Unstaged",
+                Side::Untracked => "Untracked",
+                Side::Conflict => "Conflict",
+            };
+            entries = entries.child(
+                button(
+                    ("work-file", id),
+                    format!("{group} · {}  {path}", entry.status),
+                )
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if view.busy {
+                        return;
+                    }
+                    view.working_patch = None;
+                    let (tree, path) = (tree.clone(), path.clone());
+                    view.work(cx, move |runner| {
+                        tree.diff(runner, id).map(|diff| {
+                            Loaded::WorkingPatch(WorkingPreview {
+                                id,
+                                side,
+                                path,
+                                diff,
+                            })
+                        })
+                    });
+                })),
+            );
+        }
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .bg(rgb(PANEL))
+            .p_2()
+            .child(
+                status.child(button("working-close", "Close").on_click(cx.listener(
+                    |view, _, _, cx| {
+                        if !view.busy {
+                            view.working = None;
+                            view.working_patch = None;
+                            cx.notify();
+                        }
+                    },
+                ))),
+            )
+            .child(entries);
+        if let Some(preview) = &self.working_patch {
+            panel = panel
+                .child(div().text_color(rgb(ACCENT)).child(preview.path.clone()))
+                .when(preview.side != Side::Conflict, |panel| {
+                    panel.child(
+                        button(
+                            "working-apply",
+                            if preview.side == Side::Staged {
+                                "Unstage file"
+                            } else {
+                                "Stage file"
+                            },
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.apply_working(cx))),
+                    )
+                })
+                .child(
+                    div()
+                        .id("working-diff")
+                        .overflow_y_scroll()
+                        .max_h(px(150.0))
+                        .when(preview.diff.binary, |patch| patch.child("Binary file"))
+                        .when(preview.diff.truncated, |patch| {
+                            patch.child("Diff truncated")
+                        })
+                        .child(preview.diff.text.clone()),
+                );
+        }
+        panel
     }
 
     fn open(&mut self, cx: &mut Context<Self>) {
@@ -375,6 +540,7 @@ impl Render for Desktop {
             .h_full()
             .flex()
             .flex_col()
+            .child(self.working_panel(cx))
             .child(list);
         if let (Some((id, detail)), Some(repo)) = (&self.selected, &self.repository) {
             let mut body = div()

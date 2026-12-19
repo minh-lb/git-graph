@@ -63,3 +63,35 @@ fn opens_real_history_filters_by_loaded_branch_and_reads_selected_patch() {
             .is_empty()
     );
 }
+
+#[test]
+fn working_tree_review_never_stages_a_changed_preview() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "user.email", "fixture@example.invalid"]);
+    std::fs::write(dir.join("config.txt"), "initial\n").unwrap();
+    git(dir, &["add", "config.txt"]);
+    git(dir, &["commit", "-qm", "initial"]);
+    std::fs::write(dir.join("config.txt"), "reviewed\n").unwrap();
+    let runner = GitRunner::resolve_desktop().unwrap();
+    let repo = RepositoryView::open(&runner, dir).unwrap();
+    let working = repo.working(&runner).unwrap();
+    let entry = working.view().entries[0].id;
+    let preview = working.diff(&runner, entry).unwrap();
+    std::fs::write(dir.join("config.txt"), "unreviewed\n").unwrap();
+    assert!(
+        working
+            .stage(&runner, entry, &preview.version, None)
+            .is_err()
+    );
+    let latest = repo.working(&runner).unwrap();
+    assert!(!latest.view().can_commit);
+    let entry = latest.view().entries[0].id;
+    let preview = latest.diff(&runner, entry).unwrap();
+    latest
+        .stage(&runner, entry, &preview.version, None)
+        .unwrap();
+    assert!(repo.working(&runner).unwrap().view().can_commit);
+}

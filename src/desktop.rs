@@ -4,7 +4,10 @@ use std::path::Path;
 use crate::{
     error::Error,
     explorer::{Detail, Explorer, Patch, View},
-    git::process::GitRunner,
+    git::{
+        process::GitRunner,
+        working::{self, WorkingTree},
+    },
 };
 
 pub struct RepositoryView {
@@ -44,6 +47,10 @@ impl RepositoryView {
 
     pub fn patch(&self, runner: &GitRunner, commit: &str, file: usize) -> Result<Patch, Error> {
         self.explorer.patch(runner, commit, file)
+    }
+
+    pub fn working(&self, runner: &GitRunner) -> Result<WorkingTree, Error> {
+        working::read(runner, self.explorer.path())
     }
 
     pub fn selected_branch(&self) -> Option<usize> {

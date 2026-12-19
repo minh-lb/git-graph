@@ -72,4 +72,4 @@ After installing Rust stable and the native libraries listed in `.github/workflo
 cargo run --locked --manifest-path desktop-gpui/Cargo.toml
 ```
 
-Use **Open Repository…** with a disposable Git checkout. This build covers native folder selection, virtualized history, branch scope and commit/file preview. The existing installer remains the supported way to use the full application.
+Use **Open Repository…** with a disposable Git checkout. This build covers native folder selection, virtualized history, branch scope commit/file preview, and review and whole-file staging of uncommitted changes. The existing installer remains the supported way to use the full application.
