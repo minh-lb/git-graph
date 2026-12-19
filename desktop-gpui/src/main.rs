@@ -1,6 +1,6 @@
 use git_graph::{
     desktop::RepositoryView,
-    explorer::{Detail, Patch},
+    explorer::{Comparison, Detail, Patch},
     git::{
         process::GitRunner,
         working::{Side, WorkingDiff, WorkingTree},
@@ -24,6 +24,7 @@ enum Loaded {
     Working(Arc<WorkingTree>),
     WorkingApplied(Result<WorkingTree, git_graph::error::Error>),
     WorkingPatch(WorkingPreview),
+    Compared(Arc<BranchComparison>),
 }
 
 struct WorkingPreview {
@@ -38,12 +39,28 @@ struct WorkingPreview {
 }
 
 #[derive(Default)]
+enum CompareMode {
+    #[default]
+    Off,
+    PickBase,
+    PickTarget(usize),
+    Results(Arc<BranchComparison>),
+}
+
+struct BranchComparison {
+    base: String,
+    target: String,
+    data: Comparison,
+}
+
+#[derive(Default)]
 struct Desktop {
     repository: Option<Arc<RepositoryView>>,
     selected: Option<(String, Detail)>,
     patch: Option<(String, Patch)>,
     working: Option<Arc<WorkingTree>>,
     working_patch: Option<WorkingPreview>,
+    comparison: CompareMode,
     busy: bool,
     error: Option<String>,
 }
@@ -54,6 +71,7 @@ impl Desktop {
         match result {
             Ok(Loaded::Repository(repository)) => {
                 self.repository = Some(repository);
+                self.comparison = CompareMode::Off;
                 self.working = None;
                 self.working_patch = None;
                 self.selected = None;
@@ -75,6 +93,10 @@ impl Desktop {
                 }
             },
             Ok(Loaded::WorkingPatch(preview)) => self.working_patch = Some(preview),
+            Ok(Loaded::Compared(comparison)) => {
+                self.comparison = CompareMode::Results(comparison);
+                self.patch = None;
+            }
             Err(error) => self.error = Some(error),
         }
         cx.notify();
@@ -101,6 +123,96 @@ impl Desktop {
             let _ = this.update(cx, |view, cx| view.finish(result, cx));
         })
         .detach();
+    }
+
+    fn select_branch(&mut self, repo: Arc<RepositoryView>, index: usize, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        match self.comparison {
+            CompareMode::Off => self.work(cx, move |runner| {
+                repo.branch(runner, Some(index))
+                    .map(|repo| Loaded::Repository(Arc::new(repo)))
+            }),
+            CompareMode::PickTarget(base) if base != index => self.work(cx, move |runner| {
+                let data = repo.compare(runner, base, index)?;
+                Ok(Loaded::Compared(Arc::new(BranchComparison {
+                    base: repo.view.refs[base].name.clone(),
+                    target: repo.view.refs[index].name.clone(),
+                    data,
+                })))
+            }),
+            CompareMode::PickTarget(_) => {}
+            CompareMode::PickBase | CompareMode::Results(_) => {
+                self.comparison = CompareMode::PickTarget(index);
+                self.patch = None;
+                cx.notify();
+            }
+        }
+    }
+
+    fn comparison_panel(
+        &self,
+        repo: Arc<RepositoryView>,
+        comparison: Arc<BranchComparison>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let data = &comparison.data;
+        let mut summary = div()
+            .id("comparison-results")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p_2()
+            .child(
+                div()
+                    .text_color(rgb(ACCENT))
+                    .child(format!("{} → {}", comparison.base, comparison.target)),
+            )
+            .child(format!("Merge base · {}", data.merge_base));
+        for (name, commits, more) in [
+            (&comparison.base, &data.base_only, data.base_truncated),
+            (
+                &comparison.target,
+                &data.compare_only,
+                data.compare_truncated,
+            ),
+        ] {
+            summary = summary
+                .child(
+                    div()
+                        .mt_2()
+                        .child(format!("Only in {name} ({})", commits.len())),
+                )
+                .when(commits.is_empty(), |pane| pane.child("No unique commits"))
+                .children(
+                    commits
+                        .iter()
+                        .map(|commit| div().px_2().truncate().child(commit.subject.clone())),
+                )
+                .when(more, |pane| pane.child("Commit list truncated"));
+        }
+        summary = summary
+            .child(div().mt_2().child("Changed files since merge base"))
+            .when(data.files.is_empty(), |pane| pane.child("No changed files"));
+        for (index, file) in data.files.iter().enumerate() {
+            let (comparison, repo, path) = (comparison.clone(), repo.clone(), file.path.clone());
+            summary = summary.child(
+                button(("compare-file", index), format!("{}  {path}", file.status)).on_click(
+                    cx.listener(move |view, _, _, cx| {
+                        let (comparison, repo, path) =
+                            (comparison.clone(), repo.clone(), path.clone());
+                        view.work(cx, move |runner| {
+                            repo.compare_patch(runner, &comparison.data, index)
+                                .map(|patch| Loaded::Patch(path, patch))
+                        });
+                    }),
+                ),
+            );
+        }
+        summary.when(data.files_truncated, |pane| {
+            pane.child("File list truncated")
+        })
     }
 
     fn load_working(&mut self, cx: &mut Context<Self>) {
@@ -505,6 +617,45 @@ impl Render for Desktop {
                     }
                 })),
             );
+        let comparing = !matches!(self.comparison, CompareMode::Off);
+        sidebar = sidebar.child(
+            button(
+                "compare-mode",
+                if comparing {
+                    "Close comparison"
+                } else {
+                    "Compare branches"
+                },
+            )
+            .on_click(cx.listener(|view, _, _, cx| {
+                if !view.busy {
+                    view.comparison = if matches!(view.comparison, CompareMode::Off) {
+                        CompareMode::PickBase
+                    } else {
+                        CompareMode::Off
+                    };
+                    view.patch = None;
+                    view.error = None;
+                    cx.notify();
+                }
+            })),
+        );
+        match self.comparison {
+            CompareMode::PickBase => {
+                sidebar = sidebar.child(
+                    div()
+                        .text_color(rgb(ACCENT))
+                        .child("Select the base branch"),
+                )
+            }
+            CompareMode::PickTarget(index) => {
+                sidebar = sidebar.child(div().text_color(rgb(ACCENT)).child(format!(
+                    "Base: {} · Select another branch",
+                    repo.view.refs[index].name
+                )));
+            }
+            _ => {}
+        }
         for (index, reference) in repo.view.refs.iter().enumerate() {
             if reference.kind == "tag" {
                 sidebar = sidebar.child(
@@ -518,15 +669,12 @@ impl Render for Desktop {
             let repo = repo.clone();
             sidebar = sidebar.child(
                 button(("ref", index), reference.name.clone())
-                    .when(repo.selected_branch() == Some(index), |row| {
-                        row.text_color(rgb(ACCENT))
-                    })
+                    .when(
+                        if comparing { matches!(self.comparison, CompareMode::PickTarget(base) if base == index) } else { repo.selected_branch() == Some(index) },
+                        |row| row.text_color(rgb(ACCENT)),
+                    )
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        let repo = repo.clone();
-                        view.work(cx, move |runner| {
-                            repo.branch(runner, Some(index))
-                                .map(|repo| Loaded::Repository(Arc::new(repo)))
-                        });
+                        view.select_branch(repo.clone(), index, cx);
                     })),
             );
         }
@@ -650,6 +798,16 @@ impl Render for Desktop {
                 );
             }
             history = history.child(body);
+        }
+        if let (CompareMode::Results(comparison), Some(repo)) = (&self.comparison, &self.repository)
+        {
+            history = div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(self.comparison_panel(repo.clone(), comparison.clone(), cx));
         }
         if let Some((path, patch)) = &self.patch {
             history = history.child(

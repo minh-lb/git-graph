@@ -3,7 +3,7 @@ use std::path::Path;
 
 use crate::{
     error::Error,
-    explorer::{Detail, Explorer, Patch, View},
+    explorer::{Comparison, Detail, Explorer, Patch, View},
     git::{
         process::GitRunner,
         working::{self, WorkingTree},
@@ -47,6 +47,24 @@ impl RepositoryView {
 
     pub fn patch(&self, runner: &GitRunner, commit: &str, file: usize) -> Result<Patch, Error> {
         self.explorer.patch(runner, commit, file)
+    }
+
+    pub fn compare(
+        &self,
+        runner: &GitRunner,
+        base: usize,
+        target: usize,
+    ) -> Result<Comparison, Error> {
+        self.explorer.compare(runner, base, target)
+    }
+
+    pub fn compare_patch(
+        &self,
+        runner: &GitRunner,
+        comparison: &Comparison,
+        file: usize,
+    ) -> Result<Patch, Error> {
+        self.explorer.compare_patch(runner, comparison, file)
     }
 
     pub fn working(&self, runner: &GitRunner) -> Result<WorkingTree, Error> {

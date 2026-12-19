@@ -50,6 +50,26 @@ fn opens_real_history_filters_by_loaded_branch_and_reads_selected_patch() {
         .iter()
         .position(|reference| reference.name == "base")
         .unwrap();
+    let main = repository
+        .view
+        .refs
+        .iter()
+        .position(|reference| reference.name == "main")
+        .unwrap();
+    let comparison = repository.compare(&runner, base, main).unwrap();
+    assert_eq!(comparison.compare_only[0].id, edit.id);
+    assert!(comparison.base_only.is_empty());
+    git(dir, &["branch", "-f", "base", "HEAD"]);
+    assert_eq!(comparison.files[0].path, "README.md");
+    assert!(
+        repository
+            .compare_patch(&runner, &comparison, 0)
+            .unwrap()
+            .text
+            .contains("+second")
+    );
+    assert!(repository.compare_patch(&runner, &comparison, 1).is_err());
+    git(dir, &["branch", "-f", "base", "HEAD^"]);
     let scoped = repository.branch(&runner, Some(base)).unwrap();
     assert_eq!(scoped.view.head, "main");
     assert_eq!(scoped.view.commits.len(), 1);
