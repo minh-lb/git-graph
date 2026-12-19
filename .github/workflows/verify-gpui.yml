@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/verify-gpui.yml
       - desktop-gpui/**
+      - scripts/smoke-gpui-linux.sh
       - src/**
       - tests/desktop_history.rs
       - Cargo.*
@@ -46,3 +47,14 @@ jobs:
       - run: cargo +stable build --locked --manifest-path desktop-gpui/Cargo.toml
       - run: cargo +stable test --locked --test desktop_history
       - run: cargo +stable test --locked --manifest-path desktop-gpui/Cargo.toml
+      - name: Launch native repository window
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool imagemagick mesa-vulkan-drivers
+          xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh desktop-gpui/target/debug/git-graph-gpui gpui-smoke.png
+      - name: Save native screenshot
+        if: runner.os == 'Linux' && success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gpui-smoke-${{ matrix.os }}
+          path: gpui-smoke.png

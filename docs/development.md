@@ -77,3 +77,14 @@ Use **Open Repository…** with a disposable Git checkout. This build covers nat
 **Sync status** shows the checked-out branch, upstream, and ahead/behind counts from cached refs. **Fetch origin** is explicit. Pull is fast-forward only, and Push never force-pushes. After fetching, preview local cleanup against the checked-out base branch, select eligible branches, then review and confirm deletion. The app refuses candidates whose tips changed since preview.
 
 To create a local or origin branch, open a commit and choose the corresponding **New branch** action. To rename or delete, select the branch in the sidebar, then select **Manage selected branch**. Deletion and origin renames require confirmation; origin updates also refuse a branch that moved since the displayed snapshot. Branch actions do not check out the new branch.
+
+### GPUI native startup smoke on Linux
+
+After building the GPUI executable, run this in a Linux graphical test environment:
+
+```sh
+xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' \
+  bash scripts/smoke-gpui-linux.sh desktop-gpui/target/debug/git-graph-gpui gpui-smoke.png
+```
+
+Install Xvfb, xauth, xdotool, ImageMagick, and Mesa's Vulkan driver. The smoke starts the real executable with a temporary Git repository and captures its native X11 window. It checks the loaded repository title and a non-blank image, not individual controls, picker behavior, or performance. Ubuntu matrix jobs save the resulting screenshot; the macOS jobs currently build and run Rust tests only.

@@ -1,5 +1,6 @@
 mod branches;
 mod drafts;
+mod launch;
 mod sync;
 
 use git_graph::{
@@ -83,6 +84,7 @@ struct Desktop {
     ignore_saved_message: bool,
     busy: bool,
     error: Option<String>,
+    window_title: String,
 }
 
 impl Desktop {
@@ -624,6 +626,12 @@ impl Desktop {
         panel
     }
 
+    fn load_repository_path(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        self.work(cx, move |runner| {
+            RepositoryView::open(runner, &path).map(|repo| Loaded::Repository(Arc::new(repo)))
+        });
+    }
+
     fn open(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -644,10 +652,7 @@ impl Desktop {
                 match chosen {
                     Ok(Ok(Some(mut paths))) => {
                         if let Some(path) = paths.pop() {
-                            view.work(cx, move |runner| {
-                                RepositoryView::open(runner, &path)
-                                    .map(|repo| Loaded::Repository(Arc::new(repo)))
-                            });
+                            view.load_repository_path(path, cx);
                         }
                     }
                     Ok(Ok(None)) => (),
@@ -732,6 +737,11 @@ fn graph(cells: Vec<u8>, width: f32) -> impl IntoElement {
 
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let title = launch::title(self.repository.as_ref().map(|repo| repo.path()));
+        if title != self.window_title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
         let mut layout = div()
             .size_full()
             .flex()
@@ -1077,7 +1087,8 @@ impl Render for Desktop {
 }
 
 fn main() {
-    gpui_platform::application().run(|cx: &mut App| {
+    let path = launch::repository_arg(std::env::args_os().skip(1));
+    gpui_platform::application().run(move |cx: &mut App| {
         gpui_base::init(cx);
         let bounds = Bounds::centered(None, size(px(1200.), px(760.)), cx);
         cx.open_window(
@@ -1085,7 +1096,15 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            |_, cx| cx.new(|_| Desktop::default()),
+            move |_, cx| {
+                cx.new(|cx| {
+                    let mut desktop = Desktop::default();
+                    if let Some(path) = path {
+                        desktop.load_repository_path(path, cx);
+                    }
+                    desktop
+                })
+            },
         )
         .detach_and_log_err(cx);
         cx.activate(true);
