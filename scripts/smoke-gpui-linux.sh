@@ -107,6 +107,17 @@ click_text() {
 review_working_changes() {
     local prefix=${screenshot%.png}
     timeout 5 xdotool windowfocus --sync "$window"
+    local commit_point detail_point next_point x y detail_y next_y
+    commit_point=$(wait_text "Fixture commit 12") || fail "The latest commit row is not visible."
+    read -r x y <<<"$commit_point"
+    xdotool mousemove --window "$window" "$x" "$y" click 1
+    detail_point=$(wait_text "New local branch") || fail "The clicked commit details did not expand."
+    next_point=$(wait_text "Fixture commit 11") || fail "The next commit row is not visible."
+    read -r _ detail_y <<<"$detail_point"
+    read -r _ next_y <<<"$next_point"
+    (( y < detail_y && detail_y < next_y )) || fail "Commit details did not appear between the selected and next commit rows."
+    cp "$frame" "$prefix-inline-details.png"
+    xdotool mousemove --window "$window" "$x" "$y" click 1
     click_text "Working Changes"
     click_text "history.txt"
     wait_text "Stage candidate alpha" >/dev/null || fail "Unified diff did not show the added line."

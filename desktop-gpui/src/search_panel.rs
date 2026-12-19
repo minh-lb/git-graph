@@ -1,5 +1,5 @@
 use super::{CompareMode, Desktop, Loaded, button, search};
-use gpui::{Context, Div, Entity, ScrollStrategy, Subscription, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Entity, Subscription, Window, div, prelude::*, px, rgb};
 use gpui_base::input::{Input, InputEvent, InputState};
 use std::{collections::HashMap, sync::Arc};
 
@@ -100,8 +100,9 @@ impl Desktop {
         if let Some(index) = search::next_match(&panel.hits, current, reverse) {
             let commit = &repo.view.commits[repo.view.rows[index].commit.expect("commit hit")];
             let id = commit.id.clone();
-            self.history_scroll
-                .scroll_to_item(index, ScrollStrategy::Nearest);
+            if let Some(state) = &self.history_scroll {
+                state.scroll_to_reveal_item(index);
+            }
             self.load_commit(repo, id, cx);
         }
     }

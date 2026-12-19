@@ -3,6 +3,7 @@ mod branches;
 mod diff_panel;
 mod diff_rows;
 mod drafts;
+mod history_layout;
 mod launch;
 mod recents;
 mod search;
@@ -23,7 +24,7 @@ use git_graph::{
 };
 use gpui::{
     App, Bounds, Context, Div, Entity, PathPromptOptions, Window, WindowBounds, WindowOptions,
-    canvas, div, fill, point, prelude::*, px, rgb, size, uniform_list,
+    canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 use gpui_base::input::{InputEvent, Textarea, TextareaState};
 use std::{collections::BTreeSet, sync::Arc};
@@ -82,7 +83,9 @@ struct Desktop {
     root_focus: Option<gpui::FocusHandle>,
     splitter_focus: Option<gpui::FocusHandle>,
     sidebar_drag: Option<sidebar_resize::SidebarDrag>,
-    history_scroll: gpui::UniformListScrollHandle,
+    history_scroll: Option<gpui::ListState>,
+    history_horizontal: gpui::ScrollHandle,
+    history_detail_row: Option<usize>,
     search: Option<search_panel::SearchPanel>,
     working: Option<Arc<WorkingTree>>,
     working_patch: Option<WorkingPreview>,
@@ -131,7 +134,9 @@ impl Desktop {
                 });
                 self.sync.invalidate(changed_repository);
                 if changed_repository {
-                    self.history_scroll = gpui::UniformListScrollHandle::default();
+                    self.history_scroll = None;
+                    self.history_horizontal = gpui::ScrollHandle::new();
+                    self.history_detail_row = None;
                     self.search = None;
                     self.commit_message = None;
                     self.commit_observer = None;
@@ -1167,76 +1172,113 @@ impl Render for Desktop {
             );
         }
         let width = repo.view.lanes.max(1) as f32 * 14.0 + 8.0;
-        let list = uniform_list(
-            "history",
-            repo.view.rows.len(),
-            cx.processor(move |view, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .map(|index| {
-                        let row = &repo.view.rows[index];
-                        let mut item = div()
-                            .id(("row", index))
-                            .h(px(28.0))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(graph(row.cells.clone(), width, palette.lanes));
-                        if let Some(commit) = row.commit.and_then(|i| repo.view.commits.get(i)) {
-                            let active = view
-                                .selected
-                                .as_ref()
-                                .is_some_and(|(id, _)| id == &commit.id);
-                            let id = commit.id.clone();
-                            let repo = repo.clone();
-                            item = item
-                                .cursor_pointer()
-                                .hover(|row| row.bg(rgb(palette.panel)))
-                                .when(active, |row| row.bg(rgb(palette.selection)))
-                                .when(
-                                    !active
-                                        && view.search.as_ref().is_some_and(|panel| {
-                                            panel.hits.binary_search(&index).is_ok()
-                                        }),
-                                    |row| row.text_color(rgb(palette.accent)),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .child(commit.subject.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(110.0))
-                                        .truncate()
-                                        .text_color(rgb(palette.muted))
-                                        .child(commit.author.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(110.0))
-                                        .text_color(rgb(palette.muted))
-                                        .child(commit.date.clone()),
-                                )
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.load_commit(repo.clone(), id.clone(), cx);
-                                }));
-                        } else {
-                            item = item.child(
+        let count = repo.view.rows.len();
+        let state = self.history_scroll.get_or_insert_with(|| {
+            gpui::ListState::new(count, gpui::ListAlignment::Top, px(64.0))
+                .with_uniform_item_height(px(28.0))
+        });
+        if state.item_count() != count {
+            let offset = state.logical_scroll_top();
+            state.reset_with_uniform_height(count, px(28.0));
+            state.scroll_to(offset);
+        }
+        let detail_row = self.selected.as_ref().and_then(|(id, _)| {
+            repo.view.rows.iter().position(|row| {
+                row.commit
+                    .and_then(|index| repo.view.commits.get(index))
+                    .is_some_and(|commit| &commit.id == id)
+            })
+        });
+        for index in history_layout::changed_rows(self.history_detail_row, detail_row, count) {
+            state.remeasure_items(index..index + 1);
+        }
+        self.history_detail_row = detail_row;
+        let graph_list = gpui::list(
+            state.clone(),
+            cx.processor(move |view, index: usize, _, cx| {
+                let row = &repo.view.rows[index];
+                let mut item = div()
+                    .id(("row", index))
+                    .h(px(28.0))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(graph(row.cells.clone(), width, palette.lanes));
+                if let Some(commit) = row.commit.and_then(|i| repo.view.commits.get(i)) {
+                    let active = detail_row == Some(index);
+                    let id = commit.id.clone();
+                    let load_from = repo.clone();
+                    item =
+                        item.cursor_pointer()
+                            .hover(|row| row.bg(rgb(palette.panel)))
+                            .aria_expanded(active)
+                            .when(active, |row| row.bg(rgb(palette.selection)))
+                            .when(
+                                !active
+                                    && view.search.as_ref().is_some_and(|panel| {
+                                        panel.hits.binary_search(&index).is_ok()
+                                    }),
+                                |row| row.text_color(rgb(palette.accent)),
+                            )
+                            .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(commit.subject.clone()),
+                            )
+                            .child(
+                                div()
+                                    .w(px(110.0))
+                                    .flex_none()
+                                    .truncate()
                                     .text_color(rgb(palette.muted))
-                                    .child(row.limits.join(" · ")),
-                            );
-                        }
-                        item
-                    })
-                    .collect::<Vec<_>>()
+                                    .child(commit.author.clone()),
+                            )
+                            .child(
+                                div()
+                                    .w(px(110.0))
+                                    .flex_none()
+                                    .text_color(rgb(palette.muted))
+                                    .child(commit.date.clone()),
+                            )
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                if view.busy {
+                                    return;
+                                }
+                                if view
+                                    .selected
+                                    .as_ref()
+                                    .is_some_and(|(selected, _)| selected == &id)
+                                {
+                                    view.selected = None;
+                                    view.patch = None;
+                                    cx.notify();
+                                } else {
+                                    view.load_commit(load_from.clone(), id.clone(), cx);
+                                }
+                            }));
+                    if let Some((id, detail)) = view.selected.as_ref().filter(|_| active) {
+                        return div()
+                            .flex()
+                            .flex_col()
+                            .child(item)
+                            .child(view.commit_details_row(index, id, detail, &repo, cx))
+                            .into_any_element();
+                    }
+                } else {
+                    item = item.child(
+                        div()
+                            .text_color(rgb(palette.muted))
+                            .child(row.limits.join(" · ")),
+                    );
+                }
+                item.into_any_element()
             }),
         )
-        .track_scroll(&self.history_scroll)
-        .flex_1()
-        .min_h_0();
+        .w_full()
+        .min_w(px(history_layout::history_min_width(width)))
+        .h_full();
         let mut history = div()
             .flex_1()
             .min_w_0()
@@ -1245,59 +1287,16 @@ impl Render for Desktop {
             .flex_col()
             .children(self.search_panel(cx))
             .child(self.working_panel(window, cx))
-            .child(list);
-        if let (Some((id, detail)), Some(repo)) = (&self.selected, &self.repository) {
-            let mut body = div()
-                .id("details")
-                .max_h(px(240.0))
-                .overflow_y_scroll()
-                .p_2()
-                .bg(rgb(palette.panel))
-                .child(detail.message.clone())
-                .child(
-                    div().flex().gap_2().children(
-                        [
-                            (
-                                "new-local-branch",
-                                "New local branch…",
-                                git_graph::git::branches::BranchTarget::Local,
-                            ),
-                            (
-                                "new-origin-branch",
-                                "New origin branch…",
-                                git_graph::git::branches::BranchTarget::Origin,
-                            ),
-                        ]
-                        .into_iter()
-                        .map(|(element, label, target)| {
-                            let id = id.clone();
-                            button(element, self.workspace.locale.text(label)).on_click(
-                                cx.listener(move |view, _, window, cx| {
-                                    view.create_branch_form(id.clone(), target, window, cx);
-                                }),
-                            )
-                        }),
-                    ),
-                );
-            if let Some(error) = &detail.files_error {
-                body = body.child(error.clone());
-            }
-            for (index, file) in detail.files.iter().enumerate() {
-                let (repo, id, path) = (repo.clone(), id.clone(), file.path.clone());
-                body = body.child(
-                    button(("file", index), format!("{}  {}", file.status, path)).on_click(
-                        cx.listener(move |view, _, _, cx| {
-                            let (repo, id, path) = (repo.clone(), id.clone(), path.clone());
-                            view.work(cx, move |runner| {
-                                repo.patch(runner, &id, index)
-                                    .map(|patch| Loaded::Patch(path, patch))
-                            });
-                        }),
-                    ),
-                );
-            }
-            history = history.child(body);
-        }
+            .child(
+                div()
+                    .id("history-horizontal")
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .track_scroll(&self.history_horizontal)
+                    .child(graph_list),
+            );
         if let (CompareMode::Results(comparison), Some(repo)) = (&self.comparison, &self.repository)
         {
             history = div()
@@ -1320,6 +1319,69 @@ impl Render for Desktop {
                 })
                 .child(history),
         )
+    }
+}
+
+impl Desktop {
+    fn commit_details_row(
+        &self,
+        index: usize,
+        id: &str,
+        detail: &Detail,
+        repo: &Arc<RepositoryView>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let palette = self.workspace.theme.palette();
+        let mut body = div()
+            .id(("details", index))
+            .max_h(px(240.0))
+            .overflow_y_scroll()
+            .p_2()
+            .bg(rgb(palette.panel))
+            .child(detail.message.clone())
+            .child(
+                div().flex().gap_2().children(
+                    [
+                        (
+                            "new-local-branch",
+                            "New local branch…",
+                            git_graph::git::branches::BranchTarget::Local,
+                        ),
+                        (
+                            "new-origin-branch",
+                            "New origin branch…",
+                            git_graph::git::branches::BranchTarget::Origin,
+                        ),
+                    ]
+                    .into_iter()
+                    .map(|(element, label, target)| {
+                        let id = id.to_owned();
+                        button(element, self.workspace.locale.text(label)).on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                view.create_branch_form(id.clone(), target, window, cx);
+                            },
+                        ))
+                    }),
+                ),
+            );
+        if let Some(error) = &detail.files_error {
+            body = body.child(error.clone());
+        }
+        for (index, file) in detail.files.iter().enumerate() {
+            let (repo, id, path) = (repo.clone(), id.to_owned(), file.path.clone());
+            body = body.child(
+                button(("file", index), format!("{}  {}", file.status, path)).on_click(
+                    cx.listener(move |view, _, _, cx| {
+                        let (repo, id, path) = (repo.clone(), id.clone(), path.clone());
+                        view.work(cx, move |runner| {
+                            repo.patch(runner, &id, index)
+                                .map(|patch| Loaded::Patch(path, patch))
+                        });
+                    }),
+                ),
+            );
+        }
+        body
     }
 }
 
