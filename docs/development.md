@@ -97,7 +97,7 @@ Switch between light and dark using the sun/moon icon. The branch sidebar can be
 
 ### Search branches and tags in GPUI
 
-Use **Find branches or tags** in the sidebar to filter the loaded Local, Origin
+Use **Find branch/tag** in the sidebar to filter the loaded Local, Origin
 and Tags lists without changing the graph. This search does not fetch. Press
 Enter when exactly one branch matches to select it; tags are listed without
 changing graph scope. Escape clears the filter and restores the collapsed groups.

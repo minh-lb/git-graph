@@ -206,7 +206,7 @@ impl Locale {
             "File diff" => "So sánh tệp",
             "File list truncated" => "Danh sách tệp đã được rút gọn",
             "Find commits" => "Tìm commit",
-            "Find branches or tags" => "Tìm nhánh hoặc tag",
+            "Find branch/tag" => "Tìm nhánh hoặc tag",
             "Branch or tag name" => "Tên nhánh hoặc tag",
             "Clear ref filter" => "Bỏ lọc nhánh và tag",
             "No matching refs" => "Không tìm thấy nhánh hoặc tag",

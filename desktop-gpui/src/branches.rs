@@ -80,7 +80,7 @@ impl Desktop {
                 )
                 .into_any_element()
         } else {
-            button("find-refs", locale.text("Find branches or tags"))
+            button("find-refs", locale.text("Find branch/tag"))
                 .on_click(cx.listener(|view, _, window, cx| view.open_ref_search(window, cx)))
                 .into_any_element()
         }

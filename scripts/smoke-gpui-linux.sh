@@ -198,12 +198,12 @@ PYTHON
     done
     echo "GPUI dragged the sidebar wider, persisted the width, and reset it with Home."
 
-    click_text "Find branches or tags"
+    click_text "Find branch/tag"
     xdotool type --clearmodifiers 'missing-ref'
     wait_text "No matching refs" >/dev/null || fail "Ref search did not show its empty state."
     wait_text "Fixture commit 12" >/dev/null || fail "Typing a ref query changed the visible graph."
     xdotool key Escape
-    click_text "Find branches or tags"
+    click_text "Find branch/tag"
     xdotool type --clearmodifiers 'TOPIC'
     wait_text "Local branches" >/dev/null || fail "Case-insensitive ref search did not find the matching branch."
     xdotool key Return
