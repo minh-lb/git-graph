@@ -87,4 +87,8 @@ xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' \
   bash scripts/smoke-gpui-linux.sh desktop-gpui/target/debug/git-graph-gpui gpui-smoke.png
 ```
 
-Install Xvfb, xauth, xdotool, ImageMagick, and Mesa's Vulkan driver. The smoke starts the real executable with a temporary Git repository and captures its native X11 window. It checks the loaded repository title and a non-blank image, not individual controls, picker behavior, or performance. Ubuntu matrix jobs save the resulting screenshot; the macOS jobs currently build and run Rust tests only.
+Install Python 3, Xvfb, xauth, xdotool, ImageMagick, and Mesa's Vulkan driver. The smoke starts the real executable with a temporary Git repository and captures its native X11 window. It checks the loaded repository title and a non-blank image, not individual controls, picker behavior, or performance. Ubuntu matrix jobs save the resulting screenshot; the macOS jobs currently build and run Rust tests only.
+
+### Recent repositories in the GPUI build
+
+The start screen lists recently opened repositories. Pin a repository to keep it above the recent entries, use **Recent** to switch from the graph, or **Forget** to remove a shortcut without touching the checkout. The app does not open a repository automatically at startup. When a saved repository is opened, it restores the branch filter and Include origin setting if the same worktree still exists. A missing checkout stays in the list so it can be reopened if its drive is reconnected, or removed explicitly. GPUI's list is local and separate from the existing Tauri list.

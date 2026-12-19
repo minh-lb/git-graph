@@ -1702,6 +1702,8 @@ dependencies = [
  "gpui",
  "gpui-base",
  "gpui_platform",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 

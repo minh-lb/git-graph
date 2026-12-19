@@ -1,7 +1,10 @@
+mod app_state;
 mod branches;
 mod drafts;
 mod launch;
+mod recents;
 mod sync;
+mod workspace;
 
 use git_graph::{
     desktop::{
@@ -85,6 +88,10 @@ struct Desktop {
     busy: bool,
     error: Option<String>,
     window_title: String,
+    workspace: workspace::Workspace,
+    workspace_file: Option<std::path::PathBuf>,
+    workspace_notice: Option<String>,
+    showing_recents: bool,
 }
 
 impl Desktop {
@@ -104,6 +111,8 @@ impl Desktop {
                     self.ignore_saved_message = false;
                 }
                 self.branch_form = None;
+                self.showing_recents = false;
+                self.remember_repository(&repository);
                 self.repository = Some(repository);
                 self.comparison = CompareMode::Off;
                 self.working = None;
@@ -627,9 +636,7 @@ impl Desktop {
     }
 
     fn load_repository_path(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
-        self.work(cx, move |runner| {
-            RepositoryView::open(runner, &path).map(|repo| Loaded::Repository(Arc::new(repo)))
-        });
+        self.open_repo_with_preferences(path, cx);
     }
 
     fn open(&mut self, cx: &mut Context<Self>) {
@@ -760,6 +767,24 @@ impl Render for Desktop {
                         button("open", "Open Repository…")
                             .on_click(cx.listener(|view, _, _, cx| view.open(cx))),
                     )
+                    .when(self.repository.is_some(), |bar| {
+                        bar.child(
+                            button(
+                                "recent-repositories-toggle",
+                                if self.showing_recents {
+                                    "Back to history"
+                                } else {
+                                    "Recent"
+                                },
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                if !view.busy {
+                                    view.showing_recents = !view.showing_recents;
+                                    cx.notify();
+                                }
+                            })),
+                        )
+                    })
                     .child(if self.busy {
                         "Loading…"
                     } else {
@@ -772,14 +797,10 @@ impl Render for Desktop {
         if let Some(error) = &self.error {
             layout = layout.child(div().p_2().text_color(rgb(0xffa0a8)).child(error.clone()));
         }
-        let Some(repo) = self.repository.clone() else {
-            return layout.child(
-                div()
-                    .p_5()
-                    .text_color(rgb(MUTED))
-                    .child("Choose a local Git repository to view its history."),
-            );
-        };
+        if self.showing_recents || self.repository.is_none() {
+            return layout.child(self.recents_panel(cx));
+        }
+        let repo = self.repository.clone().expect("repository exists");
         layout = layout
             .child(self.sync_panel(repo.clone(), cx))
             .children(self.branch_panel(cx));
@@ -1099,6 +1120,7 @@ fn main() {
             move |_, cx| {
                 cx.new(|cx| {
                     let mut desktop = Desktop::default();
+                    desktop.load_workspace();
                     if let Some(path) = path {
                         desktop.load_repository_path(path, cx);
                     }

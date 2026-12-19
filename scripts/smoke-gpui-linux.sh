@@ -50,6 +50,14 @@ while (( SECONDS < deadline )); do
             kill -0 "$pid" 2>/dev/null || fail "GPUI exited before rendering its repository."
             colors=$(identify -format '%k' "$screenshot")
             if [[ $colors =~ ^[0-9]+$ ]] && (( colors >= 16 )); then
+                python3 - "$XDG_STATE_HOME/git-graph/workspace.json" "$repo" <<'PYTHON' || fail "GPUI did not remember the opened repository."
+import json
+import os
+import sys
+with open(sys.argv[1]) as file:
+    entries = json.load(file)["recent"]
+assert entries[0]["path"] == os.path.realpath(sys.argv[2])
+PYTHON
                 echo "GPUI rendered the disposable Git history in a native X11 window ($colors colors)."
                 exit 0
             fi

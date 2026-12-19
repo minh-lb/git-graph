@@ -1,5 +1,5 @@
 use std::{
-    env, fs,
+    fs,
     io::{self, Read, Write},
     os::unix::fs::DirBuilderExt,
     path::PathBuf,
@@ -11,20 +11,9 @@ pub struct Drafts(PathBuf);
 
 impl Drafts {
     pub fn open() -> Option<Self> {
-        let home = || {
-            env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-        };
-        let state = if cfg!(target_os = "macos") {
-            home()?.join("Library/Application Support")
-        } else {
-            env::var_os("XDG_STATE_HOME")
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-                .or_else(|| home().map(|home| home.join(".local/state")))?
-        };
-        Some(Self::at(state.join("git-graph").join("commit-drafts")))
+        Some(Self::at(
+            crate::app_state::directory()?.join("commit-drafts"),
+        ))
     }
 
     fn at(directory: PathBuf) -> Self {
