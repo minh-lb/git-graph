@@ -6,12 +6,12 @@ A desktop app for exploring Git history and managing branches on **macOS and Ubu
 
 **Use a prebuilt installer from GitHub Releases.** No cloning, Rust, or Node.js needed.
 
-| System | Download v0.3.0 |
+| System | Download v0.4.0 |
 | --- | --- |
-| Ubuntu x86-64 (`amd64`) | [Download .deb](https://github.com/minh-lb/git-graph/releases/download/v0.3.0/git-graph-0.3.0-ubuntu-amd64.deb) |
-| Ubuntu ARM64 (`arm64`) | [Download .deb](https://github.com/minh-lb/git-graph/releases/download/v0.3.0/git-graph-0.3.0-ubuntu-arm64.deb) |
-| Mac with Apple silicon (M-series) | [Download .dmg](https://github.com/minh-lb/git-graph/releases/download/v0.3.0/git-graph-0.3.0-macos-apple-silicon.dmg) |
-| Mac with an Intel processor | [Download .dmg](https://github.com/minh-lb/git-graph/releases/download/v0.3.0/git-graph-0.3.0-macos-intel.dmg) |
+| Ubuntu x86-64 (`amd64`) | [Download .deb](https://github.com/minh-lb/git-graph/releases/download/v0.4.0/git-graph-0.4.0-ubuntu-amd64.deb) |
+| Ubuntu ARM64 (`arm64`) | [Download .deb](https://github.com/minh-lb/git-graph/releases/download/v0.4.0/git-graph-0.4.0-ubuntu-arm64.deb) |
+| Mac with Apple silicon (M-series) | [Download .dmg](https://github.com/minh-lb/git-graph/releases/download/v0.4.0/git-graph-0.4.0-macos-apple-silicon.dmg) |
+| Mac with an Intel processor | [Download .dmg](https://github.com/minh-lb/git-graph/releases/download/v0.4.0/git-graph-0.4.0-macos-intel.dmg) |
 
 For other versions, open [GitHub Releases](https://github.com/minh-lb/git-graph/releases) and choose the installer under **Assets**, not **Source code**.
 
@@ -22,9 +22,9 @@ For other versions, open [GitHub Releases](https://github.com/minh-lb/git-graph/
 
    ```sh
    # x86-64
-   sudo apt install ./git-graph-0.3.0-ubuntu-amd64.deb
+   sudo apt install ./git-graph-0.4.0-ubuntu-amd64.deb
    # ARM64
-   sudo apt install ./git-graph-0.3.0-ubuntu-arm64.deb
+   sudo apt install ./git-graph-0.4.0-ubuntu-arm64.deb
    ```
 
 3. Open **Git Graph** from Applications.
@@ -40,9 +40,11 @@ The macOS preview is ad-hoc signed and not notarized. Gatekeeper may block it; s
 
 Run `git --version`. Git Graph needs **Git 2.43 or newer**. On Ubuntu, use [Git's installation guide](https://git-scm.com/install/linux) if the default package is too old. On Mac, try [Xcode Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools). If that Git is too old and you use Homebrew, run `brew install git`; Git Graph can find Git in the standard Homebrew locations.
 
-For download verification, use [SHA256SUMS.txt](https://github.com/minh-lb/git-graph/releases/download/v0.3.0/SHA256SUMS.txt).
+For download verification, use [SHA256SUMS.txt](https://github.com/minh-lb/git-graph/releases/download/v0.4.0/SHA256SUMS.txt).
 
 ## Use
+
+The interface below is for v0.4.0 and newer. v0.3.0 does not include inline commit details, the new Working Changes row, or the language switcher.
 
 Drag the divider beside **Branches** to resize the sidebar. Double-click the divider to reset its width, or focus it and use the arrow keys. Close the sidebar with its **×** button and reopen it from the toolbar. Git Graph remembers the sidebar width and visibility per repository. Use the moon/sun switch to toggle Dark/Light. The language menu switches between English and Tiếng Việt and remembers your choice. Branches, cached origin branches and tags can each collapse without changing the graph. Toolbar icons include tooltips and keyboard-accessible labels.
 
