@@ -1,3 +1,5 @@
+mod drafts;
+
 use git_graph::{
     desktop::{CommitOutcome, RepositoryView},
     explorer::{Comparison, Detail, Patch},
@@ -10,7 +12,7 @@ use gpui::{
     App, Bounds, Context, Div, Entity, ListHorizontalSizingBehavior, PathPromptOptions, Window,
     WindowBounds, WindowOptions, canvas, div, fill, point, prelude::*, px, rgb, size, uniform_list,
 };
-use gpui_base::input::{Textarea, TextareaState};
+use gpui_base::input::{InputEvent, Textarea, TextareaState};
 use std::{collections::BTreeSet, sync::Arc};
 
 const PANEL: u32 = 0x1b2028;
@@ -66,6 +68,8 @@ struct Desktop {
     commit_message: Option<Entity<TextareaState>>,
     notice: Option<String>,
     commit_observer: Option<gpui::Subscription>,
+    draft_warning: Option<String>,
+    ignore_saved_message: bool,
     busy: bool,
     error: Option<String>,
 }
@@ -81,6 +85,8 @@ impl Desktop {
                 }) {
                     self.commit_message = None;
                     self.commit_observer = None;
+                    self.draft_warning = None;
+                    self.ignore_saved_message = false;
                 }
                 self.repository = Some(repository);
                 self.comparison = CompareMode::Off;
@@ -112,6 +118,17 @@ impl Desktop {
             Ok(Loaded::Committed(outcome)) => {
                 self.commit_message = None;
                 self.commit_observer = None;
+                self.draft_warning = None;
+                if let (Some(store), Some(key)) = (
+                    drafts::Drafts::open(),
+                    self.repository.as_ref().and_then(|repo| repo.draft_key()),
+                ) && let Err(error) = store.save(key, "")
+                {
+                    self.draft_warning = Some(format!(
+                        "Commit succeeded; could not clear the saved message: {error}"
+                    ));
+                    self.ignore_saved_message = true;
+                }
                 self.selected = None;
                 self.patch = None;
                 self.comparison = CompareMode::Off;
@@ -408,8 +425,48 @@ impl Desktop {
             )
             .child(entries);
         if self.commit_message.is_none() {
-            let input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Commit message"));
-            self.commit_observer = Some(cx.observe(&input, |_, _, cx| cx.notify()));
+            let storage = drafts::Drafts::open().zip(
+                self.repository
+                    .as_ref()
+                    .and_then(|repo| repo.draft_key())
+                    .map(str::to_owned),
+            );
+            let mut saved = String::new();
+            if !self.ignore_saved_message {
+                match &storage {
+                    Some((store, key)) => match store.load(key) {
+                        Ok(draft) => saved = draft,
+                        Err(error) => {
+                            self.draft_warning =
+                                Some(format!("Could not load the saved message: {error}"))
+                        }
+                    },
+                    None => {
+                        self.draft_warning =
+                            Some("This checkout cannot save commit messages on this device.".into())
+                    }
+                }
+            }
+            let input = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .placeholder("Commit message")
+                    .default_value(saved)
+            });
+            self.commit_observer = Some(cx.subscribe(&input, move |view, input, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    if let Some((store, key)) = &storage {
+                        let text = input.read(cx).value();
+                        view.draft_warning = store
+                            .save(key, &text)
+                            .err()
+                            .map(|error| format!("Could not save the current message: {error}"));
+                        if view.draft_warning.is_none() {
+                            view.ignore_saved_message = false;
+                        }
+                    }
+                    cx.notify();
+                }
+            }));
             self.commit_message = Some(input);
         }
         let input = self
@@ -451,6 +508,9 @@ impl Desktop {
                         row.child("Commit message must be at most 64 KiB.")
                     }),
             );
+        if let Some(warning) = &self.draft_warning {
+            panel = panel.child(div().text_color(rgb(MUTED)).child(warning.clone()));
+        }
         if let Some(preview) = &self.working_patch {
             panel = panel
                 .child(div().text_color(rgb(ACCENT)).child(preview.path.clone()))
