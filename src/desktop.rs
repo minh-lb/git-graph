@@ -15,6 +15,12 @@ pub struct RepositoryView {
     pub view: View,
 }
 
+pub struct CommitOutcome {
+    pub id: String,
+    pub history: Result<RepositoryView, Error>,
+    pub working: Result<WorkingTree, Error>,
+}
+
 impl RepositoryView {
     fn snapshot(explorer: Explorer) -> Result<Self, Error> {
         let view = explorer.view()?;
@@ -69,6 +75,31 @@ impl RepositoryView {
 
     pub fn working(&self, runner: &GitRunner) -> Result<WorkingTree, Error> {
         working::read(runner, self.explorer.path())
+    }
+
+    pub fn draft_key(&self) -> Option<&str> {
+        self.explorer.draft_key()
+    }
+
+    pub fn path(&self) -> &Path {
+        self.explorer.path()
+    }
+
+    pub fn commit_staged(
+        &self,
+        runner: &GitRunner,
+        snapshot: &WorkingTree,
+        message: &str,
+    ) -> Result<CommitOutcome, Error> {
+        if snapshot.path() != self.path() {
+            return Err(Error::InvalidRepository);
+        }
+        let id = snapshot.commit(runner, message)?;
+        Ok(CommitOutcome {
+            id,
+            history: self.reload(runner),
+            working: self.working(runner),
+        })
     }
 
     pub fn selected_branch(&self) -> Option<usize> {

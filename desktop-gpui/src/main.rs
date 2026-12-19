@@ -1,5 +1,5 @@
 use git_graph::{
-    desktop::RepositoryView,
+    desktop::{CommitOutcome, RepositoryView},
     explorer::{Comparison, Detail, Patch},
     git::{
         process::GitRunner,
@@ -7,9 +7,10 @@ use git_graph::{
     },
 };
 use gpui::{
-    App, Bounds, Context, Div, ListHorizontalSizingBehavior, PathPromptOptions, Window,
+    App, Bounds, Context, Div, Entity, ListHorizontalSizingBehavior, PathPromptOptions, Window,
     WindowBounds, WindowOptions, canvas, div, fill, point, prelude::*, px, rgb, size, uniform_list,
 };
+use gpui_base::input::{Textarea, TextareaState};
 use std::{collections::BTreeSet, sync::Arc};
 
 const PANEL: u32 = 0x1b2028;
@@ -25,6 +26,7 @@ enum Loaded {
     WorkingApplied(Result<WorkingTree, git_graph::error::Error>),
     WorkingPatch(WorkingPreview),
     Compared(Arc<BranchComparison>),
+    Committed(Box<CommitOutcome>),
 }
 
 struct WorkingPreview {
@@ -61,6 +63,9 @@ struct Desktop {
     working: Option<Arc<WorkingTree>>,
     working_patch: Option<WorkingPreview>,
     comparison: CompareMode,
+    commit_message: Option<Entity<TextareaState>>,
+    notice: Option<String>,
+    commit_observer: Option<gpui::Subscription>,
     busy: bool,
     error: Option<String>,
 }
@@ -70,6 +75,13 @@ impl Desktop {
         self.busy = false;
         match result {
             Ok(Loaded::Repository(repository)) => {
+                if self.repository.as_ref().is_none_or(|previous| {
+                    previous.path() != repository.path()
+                        || previous.draft_key() != repository.draft_key()
+                }) {
+                    self.commit_message = None;
+                    self.commit_observer = None;
+                }
                 self.repository = Some(repository);
                 self.comparison = CompareMode::Off;
                 self.working = None;
@@ -97,6 +109,29 @@ impl Desktop {
                 self.comparison = CompareMode::Results(comparison);
                 self.patch = None;
             }
+            Ok(Loaded::Committed(outcome)) => {
+                self.commit_message = None;
+                self.commit_observer = None;
+                self.selected = None;
+                self.patch = None;
+                self.comparison = CompareMode::Off;
+                self.notice = Some(format!("Committed {}.", outcome.id));
+                let mut refresh_errors = Vec::new();
+                match outcome.history {
+                    Ok(repo) => self.repository = Some(Arc::new(repo)),
+                    Err(error) => refresh_errors.push(format!("History: {error}")),
+                };
+                match outcome.working {
+                    Ok(tree) => self.working = Some(Arc::new(tree)),
+                    Err(error) => refresh_errors.push(format!("Working Changes: {error}")),
+                };
+                if !refresh_errors.is_empty() {
+                    self.error = Some(format!(
+                        "Commit succeeded; refresh needed. {}",
+                        refresh_errors.join(" · ")
+                    ));
+                }
+            }
             Err(error) => self.error = Some(error),
         }
         cx.notify();
@@ -112,6 +147,7 @@ impl Desktop {
         }
         self.busy = true;
         self.error = None;
+        self.notice = None;
         cx.notify();
         let task = cx.background_executor().spawn(async move {
             GitRunner::resolve_desktop()
@@ -270,7 +306,30 @@ impl Desktop {
         });
     }
 
-    fn working_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn commit_staged(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let (Some(repo), Some(tree), Some(input)) = (
+            self.repository.clone(),
+            self.working.clone(),
+            self.commit_message.as_ref(),
+        ) else {
+            return;
+        };
+        let message = input.read(cx).value().to_string();
+        if !tree.view().can_commit || message.trim().is_empty() || message.len() > 64 * 1024 {
+            return;
+        }
+        self.working = None;
+        self.working_patch = None;
+        self.work(cx, move |runner| {
+            repo.commit_staged(runner, &tree, &message)
+                .map(|outcome| Loaded::Committed(Box::new(outcome)))
+        });
+    }
+
+    fn working_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = div().flex().items_center().gap_2().child(
             button("working", "Working Changes")
                 .on_click(cx.listener(|view, _, _, cx| view.load_working(cx))),
@@ -348,6 +407,50 @@ impl Desktop {
                 ))),
             )
             .child(entries);
+        if self.commit_message.is_none() {
+            let input = cx.new(|cx| TextareaState::new(window, cx).placeholder("Commit message"));
+            self.commit_observer = Some(cx.observe(&input, |_, _, cx| cx.notify()));
+            self.commit_message = Some(input);
+        }
+        let input = self
+            .commit_message
+            .as_ref()
+            .expect("commit message input initialized");
+        let message = input.read(cx).value();
+        let enabled = tree.view().can_commit
+            && !message.trim().is_empty()
+            && message.len() <= 64 * 1024
+            && !self.busy;
+        panel = panel
+            .child(
+                div()
+                    .mt_2()
+                    .h(px(62.0))
+                    .w_full()
+                    .bg(rgb(0x141920))
+                    .p_1()
+                    .child(Textarea::new(input)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(if enabled {
+                        button("commit-staged", "Commit staged changes")
+                            .on_click(cx.listener(|view, _, _, cx| view.commit_staged(cx)))
+                    } else {
+                        div()
+                            .id("commit-disabled")
+                            .text_color(rgb(MUTED))
+                            .px_2()
+                            .py_1()
+                            .child("Commit staged changes")
+                    })
+                    .when(message.len() > 64 * 1024, |row| {
+                        row.child("Commit message must be at most 64 KiB.")
+                    }),
+            );
         if let Some(preview) = &self.working_patch {
             panel = panel
                 .child(div().text_color(rgb(ACCENT)).child(preview.path.clone()))
@@ -537,7 +640,7 @@ fn graph(cells: Vec<u8>, width: f32) -> impl IntoElement {
 }
 
 impl Render for Desktop {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut layout = div()
             .size_full()
             .flex()
@@ -562,6 +665,9 @@ impl Render for Desktop {
                         "GPUI development build"
                     }),
             );
+        if let Some(notice) = &self.notice {
+            layout = layout.child(div().p_2().text_color(rgb(ACCENT)).child(notice.clone()));
+        }
         if let Some(error) = &self.error {
             layout = layout.child(div().p_2().text_color(rgb(0xffa0a8)).child(error.clone()));
         }
@@ -770,7 +876,7 @@ impl Render for Desktop {
             .h_full()
             .flex()
             .flex_col()
-            .child(self.working_panel(cx))
+            .child(self.working_panel(window, cx))
             .child(list);
         if let (Some((id, detail)), Some(repo)) = (&self.selected, &self.repository) {
             let mut body = div()
@@ -843,6 +949,7 @@ impl Render for Desktop {
 
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
+        gpui_base::init(cx);
         let bounds = Bounds::centered(None, size(px(1200.), px(760.)), cx);
         cx.open_window(
             WindowOptions {

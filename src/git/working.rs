@@ -248,6 +248,10 @@ impl WorkingTree {
         self.change(runner, id, version, lines, true)
     }
 
+    pub(crate) fn path(&self) -> &Path {
+        &self.root
+    }
+
     pub fn commit(&self, runner: &GitRunner, message: &str) -> Result<String, Error> {
         commit::run(self, runner, message)
     }
