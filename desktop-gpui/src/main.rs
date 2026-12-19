@@ -1,7 +1,10 @@
 mod drafts;
+mod sync;
 
 use git_graph::{
-    desktop::{CommitOutcome, RepositoryView},
+    desktop::{
+        CleanupOutcome, CleanupPreview, CommitOutcome, RepositoryView, SyncOutcome, SyncSnapshot,
+    },
     explorer::{Comparison, Detail, Patch},
     git::{
         process::GitRunner,
@@ -29,6 +32,10 @@ enum Loaded {
     WorkingPatch(WorkingPreview),
     Compared(Arc<BranchComparison>),
     Committed(Box<CommitOutcome>),
+    SyncStatus(Arc<SyncSnapshot>),
+    Synchronized(Box<SyncOutcome>, &'static str),
+    CleanupPreview(CleanupPreview),
+    CleanupApplied(Box<CleanupOutcome>),
 }
 
 struct WorkingPreview {
@@ -60,6 +67,7 @@ struct BranchComparison {
 #[derive(Default)]
 struct Desktop {
     repository: Option<Arc<RepositoryView>>,
+    sync: sync::SyncPanel,
     selected: Option<(String, Detail)>,
     patch: Option<(String, Patch)>,
     working: Option<Arc<WorkingTree>>,
@@ -79,10 +87,12 @@ impl Desktop {
         self.busy = false;
         match result {
             Ok(Loaded::Repository(repository)) => {
-                if self.repository.as_ref().is_none_or(|previous| {
+                let changed_repository = self.repository.as_ref().is_none_or(|previous| {
                     previous.path() != repository.path()
                         || previous.draft_key() != repository.draft_key()
-                }) {
+                });
+                self.sync.invalidate(changed_repository);
+                if changed_repository {
                     self.commit_message = None;
                     self.commit_observer = None;
                     self.draft_warning = None;
@@ -115,7 +125,12 @@ impl Desktop {
                 self.comparison = CompareMode::Results(comparison);
                 self.patch = None;
             }
+            Ok(Loaded::SyncStatus(status)) => self.set_sync_status(status),
+            Ok(Loaded::Synchronized(outcome, success)) => self.sync_finished(*outcome, success),
+            Ok(Loaded::CleanupPreview(preview)) => self.set_cleanup(preview),
+            Ok(Loaded::CleanupApplied(outcome)) => self.cleanup_finished(*outcome),
             Ok(Loaded::Committed(outcome)) => {
+                self.sync.invalidate(false);
                 self.commit_message = None;
                 self.commit_observer = None;
                 self.draft_warning = None;
@@ -739,6 +754,7 @@ impl Render for Desktop {
                     .child("Choose a local Git repository to view its history."),
             );
         };
+        layout = layout.child(self.sync_panel(repo.clone(), cx));
         let mut sidebar = div()
             .id("branches")
             .w(px(190.0))

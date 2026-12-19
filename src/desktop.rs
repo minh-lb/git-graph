@@ -1,5 +1,7 @@
 //! Frontend-independent history snapshot and its matching validated Explorer.
 use std::path::Path;
+mod sync;
+pub use sync::{CleanupOutcome, CleanupPreview, SyncAction, SyncOutcome, SyncSnapshot};
 
 use crate::{
     error::Error,
