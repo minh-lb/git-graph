@@ -107,7 +107,9 @@ changing graph scope. Escape clears the filter and restores the collapsed groups
 The **Package GPUI candidates** pull-request workflow builds independent
 Ubuntu 22.04 (amd64/arm64) and macOS 15 (Intel/Apple Silicon) installers.
 The Ubuntu build runner matches the existing Tauri package floor; the
-separate benchmark still runs on Ubuntu 24.04.
+separate benchmark still runs on Ubuntu 24.04 with the identical amd64
+package. A passing benchmark does not qualify the older runtime; its own
+install-and-render check must also pass.
 It does not publish a release or replace the Tauri installers. A successful
 Ubuntu job installs the package and opens a disposable repository under Xvfb.
 A successful macOS job copies the app from the mounted DMG, verifies its

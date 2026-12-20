@@ -46,6 +46,13 @@ jobs:
       - name: Build native installer candidate
         shell: bash
         run: bash scripts/package-gpui.sh desktop-gpui/target/release/git-graph-gpui gpui-candidates
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        with:
+          name: gpui-compiled-ubuntu-22.04-amd64
+          path: gpui-candidates/*.deb
+          if-no-files-found: error
+          retention-days: 3
       - name: Install .deb and launch the installed executable
         if: runner.os == 'Linux'
         shell: bash
@@ -60,30 +67,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends "$pkg" xvfb xauth xdotool imagemagick x11-utils
           cmp /usr/bin/git-graph-gpui desktop-gpui/target/release/git-graph-gpui
           xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh /usr/bin/git-graph-gpui gpui-candidate-installed.png
-      - name: Isolate the Ubuntu graphics backend after a failed startup
-        if: failure() && runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          # A diagnostic cannot turn the failed default configuration green.
-          test -x /usr/bin/git-graph-gpui || exit 0
-          missing="$RUNNER_TEMP/gpui-intentionally-absent-driver.json"
-          test ! -e "$missing"
-          for backend in gl vulkan; do
-            driver_env=()
-            if [[ $backend == gl ]]; then
-              driver_env=(VK_DRIVER_FILES="$missing" VK_ICD_FILENAMES="$missing")
-            else
-              driver_env=(__EGL_VENDOR_LIBRARY_FILENAMES="$missing")
-            fi
-            if timeout 45 xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' \
-                env "${driver_env[@]}" bash scripts/smoke-gpui-linux.sh \
-                /usr/bin/git-graph-gpui "gpui-candidate-installed-${backend}.png"; then
-              echo "Backend isolation ($backend): painted"
-            else
-              echo "Backend isolation ($backend): did not paint"
-            fi
-          done
       - name: Copy app out of the DMG and launch in macOS
         if: runner.os == 'macOS'
         shell: bash
@@ -113,6 +96,9 @@ jobs:
   benchmark:
     name: Native open benchmark (Ubuntu amd64)
     needs: candidate
+    # Check the identical Jammy-built .deb on Noble even if the older runtime
+    # fails to paint. The candidate job remains the independent release gate.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -121,7 +107,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: gpui-candidate-ubuntu-22.04
+          name: gpui-compiled-ubuntu-22.04-amd64
           path: gpui-benchmark-packages
       - name: Install the verified Tauri and GPUI packages
         shell: bash
@@ -133,7 +119,13 @@ jobs:
           gpui=$(find "$PWD/gpui-benchmark-packages" -type f -name '*.deb' -print -quit)
           test -n "$gpui"
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends "$PWD/$pkg" "$gpui" xvfb xauth xdotool python3-pil tesseract-ocr tesseract-ocr-eng
+          sudo apt-get install -y --no-install-recommends "$PWD/$pkg" "$gpui" xvfb xauth xdotool imagemagick x11-utils python3-pil tesseract-ocr tesseract-ocr-eng
+      - name: Open the same Ubuntu 22.04 build on Ubuntu 24.04
+        shell: bash
+        run: |
+          mkdir -p gpui-benchmark
+          xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp -noreset' \
+            bash scripts/smoke-gpui-linux.sh /usr/bin/git-graph-gpui gpui-benchmark/jammy-build-on-noble.png
       - name: Compare visible native repo opening
         shell: bash
         run: |
