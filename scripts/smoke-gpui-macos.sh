@@ -122,7 +122,7 @@ guard app.isActive else {
     print("The installed fixture app could not become active.")
     exit(3)
 }
-for label in ["Working Changes", "fixture.txt"] {
+func click(_ label: String) {
     guard let point = locate(label), app.isActive,
           let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
                              mouseCursorPosition: point, mouseButton: .left),
@@ -144,12 +144,15 @@ for label in ["Working Changes", "fixture.txt"] {
     up.post(tap: .cghidEventTap)
     Thread.sleep(forTimeInterval: 0.20)
 }
+click("Working Changes")
+click("fixture.txt")
 guard locate("Local uncommitted edit") != nil else {
     print("The installed app did not display the expected unstaged diff.")
     print("Recognized window text: \(lastRecognized.joined(separator: " | "))")
     exit(4)
 }
 print("Installed macOS app opened Working Changes and displayed the expected unstaged diff.")
+click("Stage file")
 SWIFT
 xcrun swiftc "$work/window.swift" -o "$work/check-window"
 state="$work/home/Library/Application Support/git-graph/workspace.json"
@@ -197,6 +200,17 @@ check_app() {
             "$work/check-window" "$pid"; then
             if [[ $mode == initial ]]; then
                 "$work/check-window" "$pid" "$work/diff.png" || return 1
+                local stage_deadline=$((SECONDS + 15))
+                until git -C "$repo" show :fixture.txt | cmp -s - "$work/working-before"; do
+                    if (( SECONDS >= stage_deadline )) || ! kill -0 "$pid" 2>/dev/null; then
+                        echo "Stage file did not put the expected bytes in the Git index." >&2
+                        return 1
+                    fi
+                    sleep 0.25
+                done
+                test "$(git -C "$repo" rev-parse HEAD)" = "$head" || return 1
+                cmp "$repo/fixture.txt" "$work/working-before" || return 1
+                echo "Installed macOS app staged the expected content without changing HEAD or the working file."
             fi
             stop_app
             return 0
@@ -213,6 +227,8 @@ check_app() {
 }
 
 check_app initial
+# Reset only this disposable fixture after verifying the real index write.
+git -C "$repo" restore --staged -- fixture.txt
 echo "Installed app opened the disposable repository and owned a visible native macOS window."
 python3 "$work/check-state.py" "$state" "$repo" "$missing" seed
 check_app restore
