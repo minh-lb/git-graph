@@ -6,6 +6,7 @@ on:
       - .github/workflows/package-gpui.yml
       - desktop-gpui/**
       - scripts/package-gpui.sh
+      - scripts/probe-gpui-x11-opaque.sh
       - scripts/bench-native-linux.py
       - scripts/gpui-smoke-find.py
       - scripts/smoke-gpui-linux.sh
@@ -80,6 +81,13 @@ jobs:
           else
             echo "GPUI Composite control: failed to paint"
           fi
+      - name: Test an opaque-visual source patch on stock Xvfb
+        if: failure() && runner.os == 'Linux'
+        continue-on-error: true
+        shell: bash
+        run: |
+          test -x /usr/bin/git-graph-gpui || exit 0
+          bash scripts/probe-gpui-x11-opaque.sh gpui-candidate-installed-opaque-probe.png
       - name: Copy app out of the DMG and launch in macOS
         if: runner.os == 'macOS'
         shell: bash
