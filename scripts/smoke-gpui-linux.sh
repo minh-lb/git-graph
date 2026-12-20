@@ -87,6 +87,7 @@ fail() {
         xwininfo -root -tree || true
         if [[ -n ${window:-} ]]; then
             xprop -id "$window" _NET_WM_PID WM_NAME _NET_WM_NAME || true
+            xwininfo -id "$window" | grep -E 'Depth:|Visual:' || true
         fi
         tail -n 60 "$work/app.log"
     } >"${screenshot%.png}-diagnostic.log" 2>&1
@@ -293,6 +294,9 @@ assert state["recent"][0]["path"] == os.path.realpath(sys.argv[2])
 assert state["theme"] == sys.argv[3]
 PYTHON
                 echo "GPUI rendered the disposable Git history in a native X11 window ($theme theme, $colors colors)."
+                if command -v xwininfo >/dev/null; then
+                    xwininfo -id "$window" | grep -E 'Depth:|Visual:' || true
+                fi
                 if [[ $journey == review ]]; then
                     review_working_changes
                 elif [[ $journey == conflict ]]; then
