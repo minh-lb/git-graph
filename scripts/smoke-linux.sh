@@ -4,6 +4,8 @@ set -euo pipefail
 app=${1:?pass the installed desktop executable}
 work=$(mktemp -d)
 export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache"
+# WebKit helpers can outlive the app and write Mesa's cache during cleanup.
+export MESA_SHADER_CACHE_DISABLE=true
 cleanup() {
   if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   rm -rf "$work"
