@@ -60,6 +60,30 @@ jobs:
           sudo apt-get install -y --no-install-recommends "$pkg" xvfb xauth xdotool imagemagick x11-utils
           cmp /usr/bin/git-graph-gpui desktop-gpui/target/release/git-graph-gpui
           xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh /usr/bin/git-graph-gpui gpui-candidate-installed.png
+      - name: Isolate the Ubuntu graphics backend after a failed startup
+        if: failure() && runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A diagnostic cannot turn the failed default configuration green.
+          test -x /usr/bin/git-graph-gpui || exit 0
+          missing="$RUNNER_TEMP/gpui-intentionally-absent-driver.json"
+          test ! -e "$missing"
+          for backend in gl vulkan; do
+            driver_env=()
+            if [[ $backend == gl ]]; then
+              driver_env=(VK_DRIVER_FILES="$missing" VK_ICD_FILENAMES="$missing")
+            else
+              driver_env=(__EGL_VENDOR_LIBRARY_FILENAMES="$missing")
+            fi
+            if timeout 45 xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' \
+                env "${driver_env[@]}" bash scripts/smoke-gpui-linux.sh \
+                /usr/bin/git-graph-gpui "gpui-candidate-installed-${backend}.png"; then
+              echo "Backend isolation ($backend): painted"
+            else
+              echo "Backend isolation ($backend): did not paint"
+            fi
+          done
       - name: Copy app out of the DMG and launch in macOS
         if: runner.os == 'macOS'
         shell: bash
@@ -82,7 +106,7 @@ jobs:
           name: gpui-startup-diagnostic-${{ matrix.os }}
           path: |
             gpui-candidate-installed*.png
-            gpui-candidate-installed-diagnostic.log
+            gpui-candidate-installed*-diagnostic.log
           if-no-files-found: ignore
           retention-days: 3
 
