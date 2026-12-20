@@ -34,6 +34,10 @@ case "$(uname -s)" in
         actual_machine=$(LC_ALL=C readelf -h "$binary" | sed -n 's/^ *Machine: *//p')
         [[ $actual_machine == "$machine" ]]
         install -Dm755 "$binary" "$stage/usr/bin/git-graph-gpui"
+        for notice in LICENSE-APACHE README.git-graph.md; do
+            install -Dm644 "$repo/desktop-gpui/vendor/gpui_platform_linux/$notice" \
+                "$stage/usr/share/doc/git-graph-gpui-preview/gpui-platform-linux-$notice"
+        done
         install -Dm644 "$repo/src-tauri/icons/256x256.png" "$stage/usr/share/icons/hicolor/256x256/apps/$id.png"
         mkdir -p "$stage/DEBIAN" "$stage/usr/share/applications" "$work/debian"
         cat >"$stage/usr/share/applications/$id.desktop" <<DESKTOP

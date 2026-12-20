@@ -6,7 +6,6 @@ on:
       - .github/workflows/package-gpui.yml
       - desktop-gpui/**
       - scripts/package-gpui.sh
-      - scripts/probe-gpui-x11-opaque.sh
       - scripts/bench-native-linux.py
       - scripts/gpui-smoke-find.py
       - scripts/smoke-gpui-linux.sh
@@ -68,26 +67,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends "$pkg" xvfb xauth xdotool imagemagick x11-utils
           cmp /usr/bin/git-graph-gpui desktop-gpui/target/release/git-graph-gpui
           xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh /usr/bin/git-graph-gpui gpui-candidate-installed.png
-      - name: Compare Ubuntu startup with Xvfb Composite disabled
-        if: failure() && runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Control for the upstream GPUI #192 report. Keep the default gate.
-          test -x /usr/bin/git-graph-gpui || exit 0
-          if timeout 45 xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp -extension Composite' \
-              bash scripts/smoke-gpui-linux.sh /usr/bin/git-graph-gpui gpui-candidate-installed-no-composite.png; then
-            echo "GPUI Composite control: painted"
-          else
-            echo "GPUI Composite control: failed to paint"
-          fi
-      - name: Test an opaque-visual source patch on stock Xvfb
-        if: failure() && runner.os == 'Linux'
-        continue-on-error: true
-        shell: bash
-        run: |
-          test -x /usr/bin/git-graph-gpui || exit 0
-          bash scripts/probe-gpui-x11-opaque.sh gpui-candidate-installed-opaque-probe.png
       - name: Copy app out of the DMG and launch in macOS
         if: runner.os == 'macOS'
         shell: bash
