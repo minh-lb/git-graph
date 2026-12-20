@@ -7,11 +7,15 @@ work=$(mktemp -d)
 mount="$work/mount"
 pid=''
 mounted=0
-cleanup() {
+stop_app() {
     if [[ -n $pid ]]; then
         kill "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
+        pid=''
     fi
+}
+cleanup() {
+    stop_app
     if (( mounted )); then
         hdiutil detach "$mount" || { echo "Could not detach the test disk image." >&2; return; }
     fi
@@ -30,11 +34,16 @@ codesign --verify --deep --strict "$app"
 binary="$app/Contents/MacOS/git-graph-gpui"
 lipo "$binary" -verify_arch "$(uname -m)"
 
-repo="$work/gpui-macos-fixture"
+repo="$work/GPUI macOS fixture"
 git init -q -b main "$repo"
 printf 'macOS package fixture\n' >"$repo/fixture.txt"
 git -C "$repo" add fixture.txt
 git -C "$repo" -c user.name=Smoke -c user.email=smoke@example.invalid commit -qm "macOS package fixture"
+head=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" update-ref refs/remotes/origin/package-preview "$head"
+printf 'Local uncommitted edit\n' >>"$repo/fixture.txt"
+cp "$repo/fixture.txt" "$work/working-before"
+git -C "$repo" show :fixture.txt >"$work/index-before"
 
 cat >"$work/window.swift" <<'SWIFT'
 import CoreGraphics
@@ -57,24 +66,63 @@ let visibleWindow = entries.contains { entry in
 exit(visibleWindow ? 0 : 1)
 SWIFT
 xcrun swiftc "$work/window.swift" -o "$work/check-window"
-HOME="$work/home" "$binary" "$repo" >"$work/app.log" 2>&1 &
-pid=$!
 state="$work/home/Library/Application Support/git-graph/workspace.json"
-deadline=$((SECONDS + 30))
-while (( SECONDS < deadline )) && kill -0 "$pid" 2>/dev/null; do
-    if [[ -s $state ]] && "$work/check-window" "$pid"; then
-        python3 - "$state" "$repo" <<'PYTHON'
+missing="$work/Recently moved repository"
+cat >"$work/check-state.py" <<'PYTHON'
 import json
 import os
 import sys
-with open(sys.argv[1], encoding="utf-8") as file:
-    assert json.load(file)["recent"][0]["path"] == os.path.realpath(sys.argv[2])
+
+path, repo, missing, mode = sys.argv[1:]
+repo, missing = map(os.path.realpath, (repo, missing))
+with open(path, encoding="utf-8") as file:
+    state = json.load(file)
+recent = state["recent"]
+if mode == "seed":
+    assert recent[0]["path"] == repo and recent[0]["worktree"]
+    recent[0].update(origin=True, branch=["remote", "origin/package-preview"])
+    # A different entry at the top ensures the next run must rewrite the workspace.
+    recent.insert(0, dict(path=missing, pinned=False, worktree=None, origin=False, branch=None))
+    with open(path, "w", encoding="utf-8") as file:
+        json.dump(state, file)
+else:
+    expected_branch = ["remote", "origin/package-preview"] if mode == "restore" else None
+    if (
+        not recent
+        or recent[0]["path"] != repo
+        or not recent[0]["worktree"]
+        or recent[0]["origin"] != (mode != "initial")
+        or recent[0]["branch"] != expected_branch
+        or (mode != "initial" and missing not in {entry["path"] for entry in recent})
+    ):
+        sys.exit(1)
 PYTHON
-        echo "Installed app opened the disposable repository and owned a visible native macOS window."
-        exit 0
-    fi
-    sleep 0.25
-done
-cat "$work/app.log" >&2
-echo "The GPUI candidate did not open a visible macOS repository window." >&2
-exit 1
+
+check_app() {
+    local mode=$1 deadline
+    HOME="$work/home" "$binary" "$repo" >"$work/app.log" 2>&1 &
+    pid=$!
+    deadline=$((SECONDS + 30))
+    while (( SECONDS < deadline )) && kill -0 "$pid" 2>/dev/null; do
+        if [[ -s $state ]] && python3 "$work/check-state.py" "$state" "$repo" "$missing" "$mode" &&
+            "$work/check-window" "$pid"; then
+            stop_app
+            return 0
+        fi
+        sleep 0.25
+    done
+    cat "$work/app.log" >&2
+    echo "The GPUI candidate did not open the expected macOS repository window and state ($mode)." >&2
+    return 1
+}
+
+check_app initial
+echo "Installed app opened the disposable repository and owned a visible native macOS window."
+python3 "$work/check-state.py" "$state" "$repo" "$missing" seed
+check_app restore
+git -C "$repo" update-ref -d refs/remotes/origin/package-preview "$head"
+check_app fallback
+test "$(git -C "$repo" rev-parse HEAD)" = "$head"
+git -C "$repo" show :fixture.txt | cmp - "$work/index-before"
+cmp "$repo/fixture.txt" "$work/working-before"
+echo "Installed app restored cached origin branch scope and fell back after the ref disappeared; HEAD, index content, and local edits were unchanged."

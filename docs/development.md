@@ -111,11 +111,17 @@ separate benchmark still runs on Ubuntu 24.04 with the identical amd64
 package. A passing benchmark does not qualify the older runtime; its own
 install-and-render check must also pass.
 It does not publish a release or replace the Tauri installers. A successful
-Ubuntu job installs the package and opens a disposable repository under Xvfb.
+Ubuntu job installs the package, opens a disposable repository under Xvfb,
+and exercises commit search, branch filtering, diff modes, staging an
+individual line, and committing without including the unstaged edit.
+A separate Wayland check uses a private Weston compositor and verifies
+the history renders without X11 available to the app. Both checks use
+software-rendered virtual displays, not desktop hardware.
 A successful macOS job copies the app from the mounted DMG, verifies its
-architecture and signature, and checks that it owns a visible window after
-opening a disposable repository. The macOS test does not interact with the
-window or measure rendering latency.
+architecture and signature, and checks that it opens a visible window
+and restores repository scope after restart. It also verifies the
+fallback when a cached remote ref disappears. The macOS test does not
+simulate mouse or keyboard input or measure rendering latency.
 
 To build a candidate locally on one of these platforms, with its GPUI build
 dependencies installed:

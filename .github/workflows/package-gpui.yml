@@ -10,6 +10,7 @@ on:
       - scripts/gpui-smoke-find.py
       - scripts/smoke-gpui-linux.sh
       - scripts/smoke-gpui-macos.sh
+      - scripts/smoke-gpui-wayland.sh
       - src/**
       - Cargo.*
       - src-tauri/icons/**
@@ -67,14 +68,21 @@ jobs:
           sudo apt-get install -y --no-install-recommends "$pkg" xvfb xauth xdotool imagemagick x11-utils
           cmp /usr/bin/git-graph-gpui desktop-gpui/target/release/git-graph-gpui
           xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh /usr/bin/git-graph-gpui gpui-candidate-installed.png
-      - name: Review and stage changes in the installed Ubuntu app
+      - name: Review, stage, and commit changes in the installed Ubuntu app
         if: runner.os == 'Linux'
         shell: bash
         run: |
           sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
           xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' \
             bash scripts/smoke-gpui-linux.sh /usr/bin/git-graph-gpui gpui-candidate-review.png light review
-      - name: Copy app out of the DMG and launch in macOS
+      - name: Render the installed Ubuntu app on Wayland
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get install -y --no-install-recommends weston mesa-vulkan-drivers
+          xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' \
+            bash scripts/smoke-gpui-wayland.sh /usr/bin/git-graph-gpui gpui-candidate-wayland.png
+      - name: Verify the macOS DMG and restore repository scope
         if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -89,6 +97,7 @@ jobs:
             gpui-candidates/
             gpui-candidate-installed.png
             gpui-candidate-review*.png
+            gpui-candidate-wayland.png
           if-no-files-found: error
           retention-days: 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -239,6 +239,48 @@ PYTHON_BRANCH
     wait_text "Fixture commit 8" >/dev/null || fail "The graph did not switch to the topic branch."
     cp "$frame" "$prefix-ref-search.png"
     echo "GPUI filtered refs without altering history until Enter selected the matching branch."
+
+    commit_staged_line
+}
+
+commit_staged_line() {
+    local message='Commit only the staged line'
+    local parent before expected draft until
+    parent=$(git -C "$repo" rev-parse HEAD)
+    before="$work/before-commit"
+    expected="$work/expected-commit"
+    cp "$repo/history.txt" "$before"
+    git -C "$repo" show :history.txt >"$expected"
+    draft=$(python3 - "$workspace" <<'PYTHON'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as file:
+    print(json.load(file)["recent"][0]["worktree"])
+PYTHON
+    )
+    [[ $draft =~ ^v2-[a-fA-F0-9.-]+$ ]] || fail "No valid worktree identity available for the draft."
+    draft="$XDG_STATE_HOME/git-graph/commit-drafts/$draft"
+    click_text "Working Changes"
+    click_text "Commit message"
+    xdotool type --clearmodifiers "$message"
+    until=$((SECONDS + 15))
+    while ! printf '%s' "$message" | cmp - "$draft" 2>/dev/null; do
+        (( SECONDS < until )) || fail "Typing a commit message did not persist the draft."
+        sleep 0.2
+    done
+    click_text "Commit staged changes"
+    until=$((SECONDS + 20))
+    while [[ $(git -C "$repo" rev-parse HEAD) == "$parent" || -e $draft ]]; do
+        (( SECONDS < until )) || fail "Commit did not finish and clear the draft."
+        sleep 0.2
+    done
+    [[ $(git -C "$repo" rev-parse HEAD^) == "$parent" ]] || fail "Commit did not advance HEAD by one."
+    [[ $(git -C "$repo" log -1 --format=%s) == "$message" ]] || fail "Commit used a different message."
+    git -C "$repo" show HEAD:history.txt | cmp - "$expected" || fail "Commit included more than the staged line."
+    cmp "$repo/history.txt" "$before" || fail "Commit changed the working file."
+    git -C "$repo" diff --cached --quiet || fail "The index still contains staged changes."
+    import -window "$window" "${screenshot%.png}-commit.png"
+    echo "GPUI saved a draft and committed only the staged line while preserving the unstaged edit."
 }
 
 review_conflict() {
