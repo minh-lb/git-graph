@@ -90,6 +90,17 @@ jobs:
           pkg=$(find "$PWD/gpui-candidates" -type f -name '*.dmg' -print -quit)
           test -n "$pkg"
           bash scripts/smoke-gpui-macos.sh "$pkg"
+      - name: Check stock macOS GUI automation capabilities
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cat >"${RUNNER_TEMP}/gpui-gui-preflight.swift" <<'SWIFT'
+          import CoreGraphics
+          print("Synthetic input authorized: \(CGPreflightPostEventAccess())")
+          print("Screen capture authorized: \(CGPreflightScreenCaptureAccess())")
+          SWIFT
+          xcrun swiftc "${RUNNER_TEMP}/gpui-gui-preflight.swift" -o "${RUNNER_TEMP}/gpui-gui-preflight"
+          "${RUNNER_TEMP}/gpui-gui-preflight"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gpui-candidate-${{ matrix.os }}
