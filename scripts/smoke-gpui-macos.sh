@@ -51,14 +51,15 @@ git -C "$repo" show :fixture.txt >"$work/index-before"
 cat >"$work/window.swift" <<'SWIFT'
 import CoreGraphics
 import Foundation
+import Vision
 
-guard CommandLine.arguments.count == 2,
+guard CommandLine.arguments.count >= 2,
       let pid = Int(CommandLine.arguments[1]),
       let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                kCGNullWindowID) as? [[String: Any]] else {
     exit(1)
 }
-let visibleWindow = entries.contains { entry in
+let visibleWindow = entries.first { entry in
     guard entry[kCGWindowOwnerPID as String] as? Int == pid,
           entry[kCGWindowLayer as String] as? Int == 0,
           let bounds = entry[kCGWindowBounds as String] as? [String: Any],
@@ -66,7 +67,64 @@ let visibleWindow = entries.contains { entry in
           let height = bounds["Height"] as? NSNumber else { return false }
     return width.intValue >= 400 && height.intValue >= 250
 }
-exit(visibleWindow ? 0 : 1)
+guard let window = visibleWindow else { exit(1) }
+if CommandLine.arguments.count == 2 { exit(0) }
+guard CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess(),
+      let number = window[kCGWindowNumber as String] as? NSNumber,
+      let bounds = window[kCGWindowBounds as String] as? [String: Any],
+      let x = (bounds["X"] as? NSNumber)?.doubleValue,
+      let y = (bounds["Y"] as? NSNumber)?.doubleValue,
+      let width = (bounds["Width"] as? NSNumber)?.doubleValue,
+      let height = (bounds["Height"] as? NSNumber)?.doubleValue else {
+    print("Missing authorized window capture or input.")
+    exit(2)
+}
+let png = URL(fileURLWithPath: CommandLine.arguments[2])
+
+func locate(_ label: String) -> CGPoint? {
+    let expires = Date().addingTimeInterval(20)
+    while Date() < expires {
+        let capture = Process()
+        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        capture.arguments = ["-x", "-o", "-l\(number.intValue)", png.path]
+        try? FileManager.default.removeItem(at: png)
+        do {
+            try capture.run()
+            capture.waitUntilExit()
+            if capture.terminationStatus == 0 {
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                try VNImageRequestHandler(url: png, options: [:]).perform([request])
+                if let match = request.results?.first(where: {
+                    $0.topCandidates(1).first?.string.localizedCaseInsensitiveContains(label) == true
+                }) {
+                    let box = match.boundingBox
+                    return CGPoint(x: x + box.midX * width, y: y + (1 - box.midY) * height)
+                }
+            }
+        } catch { }
+        Thread.sleep(forTimeInterval: 0.3)
+    }
+    return nil
+}
+
+for label in ["Working Changes", "fixture.txt"] {
+    guard let point = locate(label),
+          let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
+                             mouseCursorPosition: point, mouseButton: .left),
+          let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
+                           mouseCursorPosition: point, mouseButton: .left) else {
+        print("Could not find native control: \(label)")
+        exit(3)
+    }
+    down.postToPid(pid_t(pid))
+    up.postToPid(pid_t(pid))
+}
+guard locate("Local uncommitted edit") != nil else {
+    print("The installed app did not display the expected unstaged diff.")
+    exit(4)
+}
+print("Installed macOS app opened Working Changes and displayed the expected unstaged diff.")
 SWIFT
 xcrun swiftc "$work/window.swift" -o "$work/check-window"
 state="$work/home/Library/Application Support/git-graph/workspace.json"
@@ -112,6 +170,9 @@ check_app() {
     while (( SECONDS < deadline )) && kill -0 "$pid" 2>/dev/null; do
         if [[ -s $state ]] && python3 "$work/check-state.py" "$state" "$repo" "$missing" "$mode" &&
             "$work/check-window" "$pid"; then
+            if [[ $mode == initial ]]; then
+                "$work/check-window" "$pid" "$work/diff.png" || return 1
+            fi
             stop_app
             return 0
         fi
