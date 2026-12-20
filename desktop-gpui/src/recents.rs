@@ -51,11 +51,13 @@ impl Desktop {
     }
 
     pub(super) fn open_repo_with_preferences(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let saved = self.workspace.find(&path).cloned();
+        let recents = self.workspace.entries().to_vec();
         self.work(cx, move |runner| {
             let mut repo = RepositoryView::open(runner, &path)?;
-            if let Some((include_origin, branch)) = saved
-                .as_ref()
+            // Saved entries use Git's resolved worktree root, not the selected alias.
+            if let Some((include_origin, branch)) = recents
+                .iter()
+                .find(|entry| entry.path.as_path() == repo.path())
                 .and_then(|saved| saved.scope(repo.draft_key()))
             {
                 if include_origin && let Ok(updated) = repo.origin(runner, true) {

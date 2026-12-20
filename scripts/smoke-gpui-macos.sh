@@ -36,6 +36,9 @@ lipo "$binary" -verify_arch "$(uname -m)"
 
 repo="$work/GPUI macOS fixture"
 git init -q -b main "$repo"
+# Launch through an alias to exercise the path mismatch seen with /var and /private/var.
+repo_alias="$work/Repository alias"
+ln -s "$repo" "$repo_alias"
 printf 'macOS package fixture\n' >"$repo/fixture.txt"
 git -C "$repo" add fixture.txt
 git -C "$repo" -c user.name=Smoke -c user.email=smoke@example.invalid commit -qm "macOS package fixture"
@@ -99,8 +102,11 @@ else:
 PYTHON
 
 check_app() {
-    local mode=$1 deadline
-    HOME="$work/home" "$binary" "$repo" >"$work/app.log" 2>&1 &
+    local mode=$1 deadline launch_path=$repo
+    if [[ $mode != initial ]]; then
+        launch_path=$repo_alias
+    fi
+    HOME="$work/home" "$binary" "$launch_path" >"$work/app.log" 2>&1 &
     pid=$!
     deadline=$((SECONDS + 30))
     while (( SECONDS < deadline )) && kill -0 "$pid" 2>/dev/null; do
@@ -112,6 +118,10 @@ check_app() {
         sleep 0.25
     done
     cat "$work/app.log" >&2
+    if [[ -s $state ]]; then
+        cat "$state" >&2
+        printf '\n' >&2
+    fi
     echo "The GPUI candidate did not open the expected macOS repository window and state ($mode)." >&2
     return 1
 }
