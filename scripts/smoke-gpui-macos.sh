@@ -49,6 +49,7 @@ cp "$repo/fixture.txt" "$work/working-before"
 git -C "$repo" show :fixture.txt >"$work/index-before"
 
 cat >"$work/window.swift" <<'SWIFT'
+import AppKit
 import CoreGraphics
 import Foundation
 import Vision
@@ -81,6 +82,7 @@ guard CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess(),
 }
 let png = URL(fileURLWithPath: CommandLine.arguments[2])
 
+var lastRecognized = [String]()
 func locate(_ label: String) -> CGPoint? {
     let expires = Date().addingTimeInterval(20)
     while Date() < expires {
@@ -95,6 +97,7 @@ func locate(_ label: String) -> CGPoint? {
                 let request = VNRecognizeTextRequest()
                 request.recognitionLevel = .accurate
                 try VNImageRequestHandler(url: png, options: [:]).perform([request])
+                lastRecognized = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
                 if let match = request.results?.first(where: {
                     $0.topCandidates(1).first?.string.localizedCaseInsensitiveContains(label) == true
                 }) {
@@ -108,20 +111,42 @@ func locate(_ label: String) -> CGPoint? {
     return nil
 }
 
+// The hosted runner owns this disposable GUI session. Focus only its fixture app.
+guard let app = NSRunningApplication(processIdentifier: pid_t(pid)) else { exit(3) }
+_ = app.activate(options: [])
+let focusDeadline = Date().addingTimeInterval(5)
+while !app.isActive && Date() < focusDeadline {
+    Thread.sleep(forTimeInterval: 0.1)
+}
+guard app.isActive else {
+    print("The installed fixture app could not become active.")
+    exit(3)
+}
 for label in ["Working Changes", "fixture.txt"] {
-    guard let point = locate(label),
+    guard let point = locate(label), app.isActive,
+          let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+                             mouseCursorPosition: point, mouseButton: .left),
           let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
                              mouseCursorPosition: point, mouseButton: .left),
           let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
                            mouseCursorPosition: point, mouseButton: .left) else {
         print("Could not find native control: \(label)")
+        print("Recognized window text: \(lastRecognized.joined(separator: " | "))")
         exit(3)
     }
-    down.postToPid(pid_t(pid))
-    up.postToPid(pid_t(pid))
+    print("Clicking native control \(label) at \(point)")
+    // A normal HID movement updates AppKit's mouse location, unlike target-PID events.
+    move.post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 0.15)
+    guard app.isActive else { exit(3) }
+    down.post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 0.10)
+    up.post(tap: .cghidEventTap)
+    Thread.sleep(forTimeInterval: 0.20)
 }
 guard locate("Local uncommitted edit") != nil else {
     print("The installed app did not display the expected unstaged diff.")
+    print("Recognized window text: \(lastRecognized.joined(separator: " | "))")
     exit(4)
 }
 print("Installed macOS app opened Working Changes and displayed the expected unstaged diff.")
