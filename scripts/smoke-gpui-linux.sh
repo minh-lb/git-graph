@@ -74,7 +74,24 @@ printf '{"recent":[],"theme":"%s","locale":"%s"}\n' "$theme" "$locale" >"$XDG_ST
 pid=$!
 fail() {
     printf '%s\n' "$1" >&2
-    cat "$work/app.log" >&2
+    {
+        echo "GPUI smoke diagnostic: display=${DISPLAY:-unset} pid=$pid"
+        echo "Fixture workspace recorded: $([[ -s $XDG_STATE_HOME/git-graph/workspace.json ]] && echo yes || echo no)"
+        printf 'Matching windows: %s\n' "${windows:-none}"
+        printf 'Image colors: %s\n' "${colors:-unknown}"
+        if [[ -s $screenshot ]]; then
+            identify "$screenshot" || true
+            convert "$screenshot" -depth 8 -format '%c' histogram:info:- |
+                grep -i "#$color" || true
+        fi
+        xwininfo -root -tree || true
+        if [[ -n ${window:-} ]]; then
+            xprop -id "$window" _NET_WM_PID WM_NAME _NET_WM_NAME || true
+        fi
+        tail -n 60 "$work/app.log"
+    } >"${screenshot%.png}-diagnostic.log" 2>&1
+    timeout 5 import -window root "${screenshot%.png}-failure-root.png" 2>/dev/null || true
+    cat "${screenshot%.png}-diagnostic.log" >&2
     exit 1
 }
 
