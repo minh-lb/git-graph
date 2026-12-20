@@ -6,16 +6,18 @@ binary=$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "${1:?p
 test -f "$binary" && test -x "$binary"
 mkdir -p "${2:?pass an output directory}"
 out=$(cd -- "$2" && pwd)
-version=$(python3 - "$repo/desktop-gpui/Cargo.toml" <<'PYTHON'
+# Ask Cargo to parse the manifest; Ubuntu 22.04's Python has no tomllib.
+version=$(cargo metadata --locked --no-deps --format-version 1 \
+    --manifest-path "$repo/desktop-gpui/Cargo.toml" | python3 -c '
+import json
 import re
 import sys
-import tomllib
-with open(sys.argv[1], "rb") as manifest:
-    version = tomllib.load(manifest)["package"]["version"]
-assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), "Expected a stable base version"
+(version,) = (pkg["version"] for pkg in json.load(sys.stdin)["packages"]
+              if pkg["name"] == "git-graph-gpui")
+if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+    sys.exit("Expected a stable base version")
 print(version)
-PYTHON
-)
+')
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 stage="$work/stage"
