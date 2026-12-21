@@ -361,3 +361,47 @@ cmp "$repo/remote.txt" "$peer/remote.txt"
 test -z "$(git -C "$repo" status --porcelain)"
 stop_app
 echo "Installed macOS app pushed the local commit, fetched without changing HEAD, and fast-forwarded to the remote commit."
+
+# Exercise import in a clean home; opening a repository is not needed to import shortcuts.
+legacy_home="$work/legacy-home"
+legacy_catalog="$legacy_home/Library/Application Support/io.github.minh-lb.git-graph/recent-repositories.json"
+legacy_state="$legacy_home/Library/Application Support/git-graph/workspace.json"
+python3 - "$legacy_catalog" "$repo" <<'PYTHON'
+import json
+import os
+import sys
+from pathlib import Path
+
+path, repo = sys.argv[1:]
+file = Path(path)
+file.parent.mkdir(parents=True)
+file.write_text(json.dumps({"entries": [{"path": os.path.realpath(repo), "pinned": True}]}))
+PYTHON
+cp "$legacy_catalog" "$work/legacy-before"
+HOME="$legacy_home" "$binary" >"$work/app.log" 2>&1 &
+pid=$!
+deadline=$((SECONDS + 30))
+until [[ -s $legacy_state ]] && "$work/check-window" "$pid"; do
+    if (( SECONDS >= deadline )) || ! kill -0 "$pid" 2>/dev/null; then
+        cat "$work/app.log" >&2
+        echo "The installed app did not import the old Recent catalog." >&2
+        exit 1
+    fi
+    sleep 0.25
+done
+python3 - "$legacy_state" "$repo" <<'PYTHON'
+import json
+import os
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as file:
+    state = json.load(file)
+assert state["legacy_catalog_imported"]
+(shortcut,) = state["recent"]
+assert shortcut["path"] == os.path.realpath(sys.argv[2])
+assert shortcut["pinned"] is True
+assert shortcut["worktree"] is None and shortcut["branch"] is None
+PYTHON
+cmp "$legacy_catalog" "$work/legacy-before"
+stop_app
+echo "Installed macOS app imported the pinned Tauri shortcut without modifying the old catalog."

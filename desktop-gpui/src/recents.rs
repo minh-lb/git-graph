@@ -19,6 +19,17 @@ impl Desktop {
             Ok(workspace) => {
                 self.workspace = workspace;
                 self.workspace_file = Some(path);
+                if let Some(legacy) = crate::app_state::legacy_catalog() {
+                    match self.workspace.import_legacy_catalog(&legacy) {
+                        Ok(true) => self.save_workspace(),
+                        Ok(false) => {}
+                        Err(error) => {
+                            self.workspace_notice = Some(format!(
+                                "Could not import the old recent repository list: {error}"
+                            ))
+                        }
+                    }
+                }
             }
             Err(error) => {
                 self.workspace_notice = Some(format!(

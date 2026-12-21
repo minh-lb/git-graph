@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const LIMIT: usize = 16;
+const LIMIT: usize = 24;
 const MAX_BYTES: u64 = 1024 * 1024;
 
 type SavedScope<'a> = (bool, Option<(&'a str, &'a str)>);
@@ -55,6 +55,8 @@ impl Recent {
 pub struct Workspace {
     recent: Vec<Recent>,
     #[serde(default)]
+    legacy_catalog_imported: bool,
+    #[serde(default)]
     pub theme: Theme,
     #[serde(default)]
     pub sidebar: Sidebar,
@@ -98,6 +100,60 @@ impl Workspace {
         serde_json::to_writer(&mut temporary, self)?;
         temporary.persist(path)?;
         Ok(())
+    }
+
+    pub fn import_legacy_catalog(&mut self, path: &Path) -> io::Result<bool> {
+        if self.legacy_catalog_imported {
+            return Ok(false);
+        }
+        #[derive(Deserialize)]
+        struct LegacyEntry {
+            path: PathBuf,
+            pinned: bool,
+        }
+        #[derive(Deserialize)]
+        struct LegacyCatalog {
+            entries: Vec<LegacyEntry>,
+        }
+        match fs::symlink_metadata(path) {
+            Ok(meta) if !meta.is_file() || meta.len() > MAX_BYTES => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid legacy catalog",
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        }
+        let mut data = Vec::new();
+        fs::File::open(path)?
+            .take(MAX_BYTES + 1)
+            .read_to_end(&mut data)?;
+        if data.len() as u64 > MAX_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "legacy catalog is too large",
+            ));
+        }
+        let catalog: LegacyCatalog = serde_json::from_slice(&data)?;
+        for entry in catalog.entries.into_iter().take(24) {
+            if entry.path.is_absolute() && self.find(&entry.path).is_none() {
+                self.recent.push(Recent {
+                    path: entry.path,
+                    pinned: entry.pinned,
+                    // Trust only the shortcut. Git discovers and validates the checkout
+                    // on first explicit open; no old scope or identity is imported.
+                    worktree: None,
+                    origin: false,
+                    branch: None,
+                    history: HistoryPosition::default(),
+                });
+            }
+        }
+        self.limit();
+        self.legacy_catalog_imported = true;
+        Ok(true)
     }
 
     pub fn entries(&self) -> &[Recent] {
@@ -539,6 +595,40 @@ mod tests {
     }
 
     #[test]
+    fn legacy_import_preserves_native_entries_and_does_not_resurrect_forgotten_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("legacy.json");
+        let workspace_path = dir.path().join("workspace.json");
+        let old = dir.path().join("old");
+        let native = dir.path().join("native");
+        let records = serde_json::json!({"entries": [
+            {"path": old, "pinned": true},
+            {"path": native, "pinned": true},
+            {"path": "relative", "pinned": true}
+        ]});
+        let bytes = serde_json::to_vec(&records).unwrap();
+        std::fs::write(&legacy, &bytes).unwrap();
+        let mut workspace = Workspace::default();
+        workspace.remember(native.clone(), Some("current-id".into()), true, None);
+        assert!(workspace.import_legacy_catalog(&legacy).unwrap());
+        let imported = workspace.find(&old).unwrap();
+        assert!(imported.pinned);
+        assert_eq!(imported.scope(Some("current-id")), None);
+        assert!(!workspace.find(&native).unwrap().pinned);
+        assert_eq!(
+            workspace.find(&native).unwrap().scope(Some("current-id")),
+            Some((true, None))
+        );
+        assert_eq!(workspace.entries().len(), 2);
+        assert_eq!(std::fs::read(&legacy).unwrap(), bytes);
+        workspace.forget(&old);
+        workspace.save(&workspace_path).unwrap();
+        let mut reopened = Workspace::load(&workspace_path).unwrap();
+        assert!(!reopened.import_legacy_catalog(&legacy).unwrap());
+        assert!(reopened.find(&old).is_none());
+    }
+
+    #[test]
     fn history_round_trips_only_for_the_same_worktree_and_branch_scope() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("workspace.json");
@@ -589,7 +679,7 @@ mod tests {
         let list = recent.entries();
         assert_eq!(list[0].path, keep);
         assert_eq!(list[1].path, PathBuf::from("/repo-37"));
-        assert_eq!(list.len(), 17);
+        assert_eq!(list.len(), super::LIMIT + 1);
     }
     #[test]
     fn existing_state_and_new_theme_sidebar_preferences_round_trip() {
