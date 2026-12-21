@@ -2,6 +2,8 @@
 # Check a mounted candidate's app bundle in the native macOS GUI session.
 set -euo pipefail
 package=${1:?pass the GPUI candidate DMG}
+bundle_name=${GPUI_APP_NAME:-Git Graph GPUI Preview}
+bundle_id=${GPUI_BUNDLE_ID:-io.github.minh-lb.git-graph.gpui}
 hdiutil verify "$package"
 work=$(mktemp -d)
 mount="$work/mount"
@@ -26,10 +28,12 @@ mkdir "$mount"
 hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$package"
 mounted=1
 mkdir "$work/Applications" "$work/home"
-app="$work/Applications/Git Graph GPUI Preview.app"
-ditto "$mount/Git Graph GPUI Preview.app" "$app"
+app="$work/Applications/$bundle_name.app"
+ditto "$mount/$bundle_name.app" "$app"
 test "$(readlink "$mount/Applications")" = /Applications
 plutil -lint "$app/Contents/Info.plist"
+test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = "$bundle_id"
+test -s "$app/Contents/Resources/third-party/INDEX.txt"
 codesign --verify --deep --strict "$app"
 binary="$app/Contents/MacOS/git-graph-gpui"
 lipo "$binary" -verify_arch "$(uname -m)"

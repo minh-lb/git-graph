@@ -6,6 +6,7 @@ on:
       - .github/workflows/package-gpui.yml
       - desktop-gpui/**
       - scripts/package-gpui.sh
+      - scripts/gpui-notices.py
       - scripts/bench-native-linux.py
       - scripts/gpui-smoke-find.py
       - scripts/smoke-gpui-linux.sh
@@ -44,14 +45,18 @@ jobs:
           sudo apt-get install -y dpkg-dev libasound2-dev libfontconfig1-dev libfreetype6-dev libssl-dev libvulkan-dev libwayland-dev libx11-dev libxcb-render-util0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libdbus-1-dev
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable build --release --locked --manifest-path desktop-gpui/Cargo.toml
-      - name: Build native installer candidate
+      - name: Build installer with release package identity
         shell: bash
-        run: bash scripts/package-gpui.sh desktop-gpui/target/release/git-graph-gpui gpui-candidates
+        run: bash scripts/package-gpui.sh desktop-gpui/target/release/git-graph-gpui gpui-candidates release
+      - name: Build coinstallable package for Tauri comparison
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        shell: bash
+        run: bash scripts/package-gpui.sh desktop-gpui/target/release/git-graph-gpui gpui-baseline-candidates
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: runner.os == 'Linux' && runner.arch == 'X64'
         with:
           name: gpui-compiled-ubuntu-22.04-amd64
-          path: gpui-candidates/*.deb
+          path: gpui-baseline-candidates/*.deb
           if-no-files-found: error
           retention-days: 3
       - name: Install .deb and launch the installed executable
@@ -62,10 +67,12 @@ jobs:
           pkg=$(find "$PWD/gpui-candidates" -type f -name '*.deb' -print -quit)
           test -n "$pkg"
           test "$(dpkg-deb -f "$pkg" Architecture)" = "$(dpkg --print-architecture)"
+          test "$(dpkg-deb -f "$pkg" Package)" = git-graph
           getconf GNU_LIBC_VERSION
           dpkg-deb -f "$pkg" Depends
           git --version
           sudo apt-get install -y --no-install-recommends "$pkg" xvfb xauth xdotool imagemagick x11-utils
+          test -s /usr/share/doc/git-graph/third-party/INDEX.txt
           cmp /usr/bin/git-graph-gpui desktop-gpui/target/release/git-graph-gpui
           xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh /usr/bin/git-graph-gpui gpui-candidate-installed.png
       - name: Review, stage, and commit changes in the installed Ubuntu app
@@ -89,7 +96,8 @@ jobs:
           set -euo pipefail
           pkg=$(find "$PWD/gpui-candidates" -type f -name '*.dmg' -print -quit)
           test -n "$pkg"
-          bash scripts/smoke-gpui-macos.sh "$pkg"
+          GPUI_APP_NAME='Git Graph' GPUI_BUNDLE_ID='io.github.minh-lb.git-graph' \
+            bash scripts/smoke-gpui-macos.sh "$pkg"
       - name: Check stock macOS GUI automation capabilities
         if: runner.os == 'macOS'
         shell: bash

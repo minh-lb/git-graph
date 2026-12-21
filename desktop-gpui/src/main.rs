@@ -34,6 +34,11 @@ use workspace::{Locale, RefGroup, Theme};
 
 enum Loaded {
     Repository(Arc<RepositoryView>),
+    OpenedRepository(
+        Arc<RepositoryView>,
+        workspace::HistoryPosition,
+        Option<(String, Detail)>,
+    ),
     Commit(String, Detail),
     Patch(String, Patch),
     Working(Arc<WorkingTree>),
@@ -85,6 +90,8 @@ struct Desktop {
     splitter_focus: Option<gpui::FocusHandle>,
     sidebar_drag: Option<sidebar_resize::SidebarDrag>,
     history_scroll: Option<gpui::ListState>,
+    pending_position: Option<workspace::HistoryPosition>,
+    _save_on_quit: Option<gpui::Subscription>,
     history_horizontal: gpui::ScrollHandle,
     history_detail_row: Option<usize>,
     search: Option<search_panel::SearchPanel>,
@@ -128,6 +135,12 @@ impl Desktop {
     fn finish(&mut self, result: Result<Loaded, String>, cx: &mut Context<Self>) {
         self.busy = false;
         let previous_repository = self.repository.clone();
+        let (result, restored) = match result {
+            Ok(Loaded::OpenedRepository(repo, position, detail)) => {
+                (Ok(Loaded::Repository(repo)), Some((position, detail)))
+            }
+            result => (result, None),
+        };
         match result {
             Ok(Loaded::Repository(repository)) => {
                 let changed_repository = self.repository.as_ref().is_none_or(|previous| {
@@ -135,10 +148,11 @@ impl Desktop {
                         || previous.draft_key() != repository.draft_key()
                 });
                 self.sync.invalidate(changed_repository);
-                if changed_repository {
+                if changed_repository || restored.is_some() {
                     self.history_scroll = None;
                     self.history_horizontal = gpui::ScrollHandle::new();
                     self.history_detail_row = None;
+                    self.pending_position = None;
                     self.search = None;
                     self.ref_search = None;
                     self.commit_message = None;
@@ -153,9 +167,15 @@ impl Desktop {
                 self.comparison = CompareMode::Off;
                 self.working = None;
                 self.working_patch = None;
-                self.selected = None;
+                if let Some((position, detail)) = restored {
+                    self.pending_position = Some(position);
+                    self.selected = detail;
+                } else {
+                    self.selected = None;
+                }
                 self.patch = None;
             }
+            Ok(Loaded::OpenedRepository(..)) => unreachable!("opening normalized above"),
             Ok(Loaded::Commit(id, detail)) => {
                 self.selected = Some((id, detail));
                 self.patch = None;
@@ -1212,6 +1232,22 @@ impl Render for Desktop {
             state.reset_with_uniform_height(count, px(28.0));
             state.scroll_to(offset);
         }
+        if let Some(position) = self.pending_position.take() {
+            if let Some(index) = position.top_commit.and_then(|id| {
+                repo.view.rows.iter().position(|row| {
+                    row.commit
+                        .and_then(|index| repo.view.commits.get(index))
+                        .is_some_and(|commit| commit.id == id)
+                })
+            }) {
+                state.scroll_to(gpui::ListOffset {
+                    item_ix: index,
+                    offset_in_item: px(0.),
+                });
+            }
+            self.history_horizontal
+                .set_offset(point(px(position.horizontal.min(0) as f32), px(0.)));
+        }
         let detail_row = self.selected.as_ref().and_then(|(id, _)| {
             repo.view.rows.iter().position(|row| {
                 row.commit
@@ -1425,10 +1461,19 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            move |_, cx| {
+            move |window, cx| {
                 cx.new(|cx| {
                     let mut desktop = Desktop::default();
                     desktop.load_workspace();
+                    desktop._save_on_quit = Some(cx.on_app_quit(|view, _| {
+                        view.save_history_position();
+                        async {}
+                    }));
+                    let entity = cx.weak_entity();
+                    window.on_window_should_close(cx, move |_, cx| {
+                        let _ = entity.update(cx, |view, _| view.save_history_position());
+                        true
+                    });
                     desktop.apply_input_theme(cx);
                     if let Some(path) = path {
                         desktop.load_repository_path(path, cx);

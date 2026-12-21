@@ -3,7 +3,10 @@ use std::{path::PathBuf, sync::Arc};
 use git_graph::desktop::RepositoryView;
 use gpui::{Context, IntoElement, div, prelude::*, px, rgb};
 
-use super::{Desktop, Loaded, button, workspace::Workspace};
+use super::{
+    Desktop, Loaded, button,
+    workspace::{HistoryPosition, Workspace},
+};
 
 impl Desktop {
     pub(super) fn load_workspace(&mut self) {
@@ -51,14 +54,16 @@ impl Desktop {
     }
 
     pub(super) fn open_repo_with_preferences(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.save_history_position();
         let recents = self.workspace.entries().to_vec();
         self.work(cx, move |runner| {
             let mut repo = RepositoryView::open(runner, &path)?;
             // Saved entries use Git's resolved worktree root, not the selected alias.
-            if let Some((include_origin, branch)) = recents
+            let saved = recents
                 .iter()
-                .find(|entry| entry.path.as_path() == repo.path())
-                .and_then(|saved| saved.scope(repo.draft_key()))
+                .find(|entry| entry.path.as_path() == repo.path());
+            if let Some((include_origin, branch)) =
+                saved.and_then(|saved| saved.scope(repo.draft_key()))
             {
                 if include_origin && let Ok(updated) = repo.origin(runner, true) {
                     repo = updated;
@@ -74,8 +79,53 @@ impl Desktop {
                     repo = scoped;
                 }
             }
-            Ok(Loaded::Repository(Arc::new(repo)))
+            let branch = repo
+                .selected_branch()
+                .and_then(|index| repo.view.refs.get(index));
+            let scope = (
+                repo.view.include_origin,
+                branch.map(|item| (item.kind, item.name.as_str())),
+            );
+            let history = saved
+                .and_then(|saved| saved.history(repo.draft_key(), scope))
+                .cloned()
+                .unwrap_or_default();
+            let detail = history.selected.as_ref().and_then(|id| {
+                repo.view
+                    .commits
+                    .iter()
+                    .any(|commit| &commit.id == id)
+                    .then(|| repo.detail(runner, id).ok())
+                    .flatten()
+                    .map(|detail| (id.clone(), detail))
+            });
+            Ok(Loaded::OpenedRepository(Arc::new(repo), history, detail))
         });
+    }
+
+    pub(super) fn save_history_position(&mut self) {
+        let (Some(repo), Some(list)) = (&self.repository, &self.history_scroll) else {
+            return;
+        };
+        let top_commit = (|| {
+            let row = list.logical_scroll_top().item_ix;
+            repo.view.rows.get(row..)?.iter().find_map(|row| {
+                row.commit
+                    .and_then(|index| repo.view.commits.get(index))
+                    .map(|commit| commit.id.clone())
+            })
+        })();
+        let history = HistoryPosition {
+            selected: self.selected.as_ref().map(|(id, _)| id.clone()),
+            top_commit,
+            horizontal: f32::from(self.history_horizontal.offset().x) as i32,
+        };
+        if self
+            .workspace
+            .save_history(repo.path(), repo.draft_key(), history)
+        {
+            self.save_workspace();
+        }
     }
 
     pub(super) fn recents_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {

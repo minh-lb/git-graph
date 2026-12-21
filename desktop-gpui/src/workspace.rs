@@ -11,6 +11,13 @@ const MAX_BYTES: u64 = 1024 * 1024;
 
 type SavedScope<'a> = (bool, Option<(&'a str, &'a str)>);
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryPosition {
+    pub selected: Option<String>,
+    pub top_commit: Option<String>,
+    pub horizontal: i32,
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recent {
     pub path: PathBuf,
@@ -18,9 +25,19 @@ pub struct Recent {
     worktree: Option<String>,
     origin: bool,
     branch: Option<(String, String)>,
+    #[serde(default)]
+    history: HistoryPosition,
 }
 
 impl Recent {
+    pub fn history(
+        &self,
+        identity: Option<&str>,
+        scope: SavedScope<'_>,
+    ) -> Option<&HistoryPosition> {
+        (self.scope(identity) == Some(scope)).then_some(&self.history)
+    }
+
     pub fn scope(&self, identity: Option<&str>) -> Option<SavedScope<'_>> {
         if identity.is_none() || self.worktree.as_deref() != identity {
             return None;
@@ -98,13 +115,24 @@ impl Workspace {
         origin: bool,
         branch: Option<(String, String)>,
     ) -> bool {
-        let pinned = self.find(&path).is_some_and(|item| item.pinned);
+        let existing = self.find(&path);
+        let pinned = existing.is_some_and(|item| item.pinned);
+        let history = existing
+            .filter(|item| {
+                worktree.is_some()
+                    && item.worktree == worktree
+                    && item.origin == origin
+                    && item.branch == branch
+            })
+            .map(|item| item.history.clone())
+            .unwrap_or_default();
         let entry = Recent {
             path,
             pinned,
             worktree,
             origin,
             branch,
+            history,
         };
         let first = self.recent.iter().find(|item| item.pinned == pinned);
         if first == Some(&entry) {
@@ -114,6 +142,22 @@ impl Workspace {
         self.recent.insert(0, entry);
         self.limit();
         true
+    }
+
+    pub fn save_history(
+        &mut self,
+        path: &Path,
+        identity: Option<&str>,
+        history: HistoryPosition,
+    ) -> bool {
+        if let Some(entry) = self.recent.iter_mut().find(|entry| {
+            identity.is_some() && entry.path == path && entry.worktree.as_deref() == identity
+        }) && entry.history != history
+        {
+            entry.history = history;
+            return true;
+        }
+        false
     }
 
     pub fn toggle_pin(&mut self, path: &Path) -> bool {
@@ -492,6 +536,44 @@ mod tests {
         reopened.forget(&repo);
         reopened.save(&path).unwrap();
         assert!(Workspace::load(&path).unwrap().entries().is_empty());
+    }
+
+    #[test]
+    fn history_round_trips_only_for_the_same_worktree_and_branch_scope() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("workspace.json");
+        let repo = directory.path().join("repo");
+        let scope = (true, Some(("branch", "topic")));
+        let position = super::HistoryPosition {
+            selected: Some("selected".into()),
+            top_commit: Some("visible".into()),
+            horizontal: -42,
+        };
+        let mut workspace = Workspace::default();
+        workspace.remember(
+            repo.clone(),
+            Some("checkout".into()),
+            true,
+            Some(("branch".into(), "topic".into())),
+        );
+        assert!(!workspace.save_history(&repo, Some("other"), position.clone()));
+        assert!(workspace.save_history(&repo, Some("checkout"), position.clone()));
+        workspace.save(&path).unwrap();
+        let mut reopened = Workspace::load(&path).unwrap();
+        let entry = reopened.find(&repo).unwrap();
+        assert_eq!(entry.history(Some("checkout"), scope), Some(&position));
+        assert_eq!(entry.history(Some("other"), scope), None);
+        assert_eq!(entry.history(Some("checkout"), (false, None)), None);
+        reopened.remember(
+            repo.clone(),
+            Some("other".into()),
+            true,
+            Some(("branch".into(), "topic".into())),
+        );
+        assert_eq!(
+            reopened.find(&repo).unwrap().history(Some("other"), scope),
+            Some(&super::HistoryPosition::default())
+        );
     }
 
     #[test]
