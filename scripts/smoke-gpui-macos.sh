@@ -2,11 +2,14 @@
 # Check a mounted candidate's app bundle in the native macOS GUI session.
 set -euo pipefail
 package=${1:?pass the GPUI candidate DMG}
+previous_package=${2:-}
 bundle_name=${GPUI_APP_NAME:-Git Graph GPUI Preview}
 bundle_id=${GPUI_BUNDLE_ID:-io.github.minh-lb.git-graph.gpui}
 hdiutil verify "$package"
 work=$(mktemp -d)
 mount="$work/mount"
+previous_mount="$work/previous-mount"
+previous_mounted=0
 pid=''
 mounted=0
 stop_app() {
@@ -21,6 +24,9 @@ cleanup() {
     if (( mounted )); then
         hdiutil detach "$mount" || { echo "Could not detach the test disk image." >&2; return; }
     fi
+    if (( previous_mounted )); then
+        hdiutil detach "$previous_mount" || { echo "Could not detach the previous disk image." >&2; return; }
+    fi
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -29,7 +35,23 @@ hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$package"
 mounted=1
 mkdir "$work/Applications" "$work/home"
 app="$work/Applications/$bundle_name.app"
+if [[ -n $previous_package ]]; then
+    mkdir "$previous_mount"
+    hdiutil attach -readonly -nobrowse -mountpoint "$previous_mount" "$previous_package"
+    previous_mounted=1
+    ditto "$previous_mount/$bundle_name.app" "$app"
+    old_plist="$app/Contents/Info.plist"
+    test "$(plutil -extract CFBundleIdentifier raw "$old_plist")" = "$bundle_id"
+    old_binary=$(plutil -extract CFBundleExecutable raw "$old_plist")
+    [[ $old_binary != git-graph-gpui && -x "$app/Contents/MacOS/$old_binary" ]]
+    # Replace the entire bundle at the same path, as in a Finder upgrade.
+    mv "$app" "$work/previous.app"
+fi
 ditto "$mount/$bundle_name.app" "$app"
+if [[ -n $previous_package ]]; then
+    test ! -e "$app/Contents/MacOS/$old_binary"
+    echo "Replaced the previous installed macOS app at the same path without retaining its executable."
+fi
 test "$(readlink "$mount/Applications")" = /Applications
 plutil -lint "$app/Contents/Info.plist"
 test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = "$bundle_id"
@@ -37,6 +59,9 @@ test -s "$app/Contents/Resources/third-party/INDEX.txt"
 codesign --verify --deep --strict "$app"
 binary="$app/Contents/MacOS/git-graph-gpui"
 lipo "$binary" -verify_arch "$(uname -m)"
+printf 'Candidate declares macOS minimum: %s\n' \
+    "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")"
+xcrun vtool -show-build "$binary"
 
 repo="$work/GPUI macOS fixture"
 git init -q -b main "$repo"

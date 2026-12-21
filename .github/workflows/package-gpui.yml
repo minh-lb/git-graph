@@ -49,11 +49,11 @@ jobs:
         shell: bash
         run: bash scripts/package-gpui.sh desktop-gpui/target/release/git-graph-gpui gpui-candidates release
       - name: Build coinstallable package for Tauri comparison
-        if: runner.os == 'Linux' && runner.arch == 'X64'
+        if: github.event.repository.private == true && runner.os == 'Linux' && runner.arch == 'X64'
         shell: bash
         run: bash scripts/package-gpui.sh desktop-gpui/target/release/git-graph-gpui gpui-baseline-candidates
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: runner.os == 'Linux' && runner.arch == 'X64'
+        if: github.event.repository.private == true && runner.os == 'Linux' && runner.arch == 'X64'
         with:
           name: gpui-compiled-ubuntu-22.04-amd64
           path: gpui-baseline-candidates/*.deb
@@ -139,7 +139,8 @@ jobs:
           fi
           executable=$(plutil -extract CFBundleExecutable raw "$plist")
           xcrun vtool -show-build "$contents/MacOS/$executable"
-      - name: Verify the macOS DMG and restore repository scope
+          printf 'GPUI_PREVIOUS_DMG=%s\n' "$RUNNER_TEMP/$asset" >>"$GITHUB_ENV"
+      - name: Replace the previous macOS app and verify repository scope
         if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -147,7 +148,7 @@ jobs:
           pkg=$(find "$PWD/gpui-candidates" -type f -name '*.dmg' -print -quit)
           test -n "$pkg"
           GPUI_APP_NAME='Git Graph' GPUI_BUNDLE_ID='io.github.minh-lb.git-graph' \
-            bash scripts/smoke-gpui-macos.sh "$pkg"
+            bash scripts/smoke-gpui-macos.sh "$pkg" "${GPUI_PREVIOUS_DMG:?missing verified previous DMG}"
       - name: Check stock macOS GUI automation capabilities
         if: runner.os == 'macOS'
         shell: bash
@@ -159,11 +160,19 @@ jobs:
           SWIFT
           xcrun swiftc "${RUNNER_TEMP}/gpui-gui-preflight.swift" -o "${RUNNER_TEMP}/gpui-gui-preflight"
           "${RUNNER_TEMP}/gpui-gui-preflight"
+      # Public PRs still build and install packages, but keep binary distribution
+      # out of this workflow. Capture evidence is from disposable fixtures only.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event.repository.private == true
         with:
           name: gpui-candidate-${{ matrix.os }}
+          path: gpui-candidates/
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gpui-candidate-evidence-${{ matrix.os }}
           path: |
-            gpui-candidates/
             gpui-candidate-installed.png
             gpui-candidate-review*.png
             gpui-candidate-wayland.png
@@ -185,7 +194,7 @@ jobs:
     needs: candidate
     # Check the identical Jammy-built .deb on Noble even if the older runtime
     # fails to paint. The candidate job remains the independent release gate.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event.repository.private == true }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
