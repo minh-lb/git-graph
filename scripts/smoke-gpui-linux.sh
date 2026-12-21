@@ -36,14 +36,22 @@ repo="$work/gpui-smoke-repo"
 git init --quiet -b main "$repo"
 git -C "$repo" config user.name "GPUI smoke"
 git -C "$repo" config user.email "gpui-smoke@example.invalid"
-for n in {1..12}; do
+commits=12
+[[ $journey != resume ]] || commits=80
+for ((n=1; n<=commits; n++)); do
     printf 'Fixture change %s\n' "$n" >>"$repo/history.txt"
     git -C "$repo" add history.txt
     if [[ $journey == review && $n == 4 ]]; then
         printf 'Search verified marker\n' >"$repo/review-proof.txt"
         git -C "$repo" add review-proof.txt
     fi
-    git -C "$repo" commit --quiet -m "Fixture commit $n"
+    subject="Fixture commit $n"
+    if [[ $journey == resume && $n == 6 ]]; then
+        subject="Viewport resume marker"
+        printf 'Resume fixture\n' >"$repo/resume-proof.txt"
+        git -C "$repo" add resume-proof.txt
+    fi
+    git -C "$repo" commit --quiet -m "$subject"
 done
 git -C "$repo" branch topic HEAD~4
 git -C "$repo" tag v0.0.1 HEAD~8
@@ -313,6 +321,63 @@ review_conflict() {
     echo "GPUI opened the conflict in a native text editor without modifying the file, index, or HEAD."
 }
 
+
+resume_history() {
+    timeout 5 xdotool windowfocus --sync "$window"
+    xdotool key ctrl+f
+    wait_text "Loaded commits" >/dev/null || fail "Commit search did not open."
+    xdotool type --clearmodifiers 'Viewport resume marker'
+    wait_text "1 match" "l match" "I match" >/dev/null || fail "The old fixture commit was not found."
+    xdotool key Return
+    wait_text "New local branch" >/dev/null || fail "The old commit did not expand."
+    xdotool key Escape
+    local point x y original_y restored_y deadline selected
+    point=$(wait_text "Viewport resume marker") || fail "The old commit was not visible."
+    read -r x y <<<"$point"
+    xdotool mousemove --window "$window" "$x" "$y" click --repeat 25 --delay 30 5
+    point=$(wait_text "Viewport resume marker") || fail "The old commit was not visible after scrolling."
+    read -r _ original_y <<<"$point"
+    wait_text "resume-proof.txt" >/dev/null || fail "The original commit details were not visible."
+    cp "$frame" "${screenshot%.png}-resume-before.png"
+
+    # Use the regular Recent action; do not seed any history state.
+    click_text "Recent"
+    click_text "gpui-smoke-repo"
+    wait_text "resume-proof.txt" >/dev/null || fail "Recent did not restore the selected commit."
+    selected=$(git -C "$repo" log -1 --format=%H --grep='^Viewport resume marker$')
+    python3 - "$workspace" "$selected" "$(git -C "$repo" rev-parse HEAD)" <<'PYTHON_RESUME' || fail "No selected SHA and scrolled viewport were persisted."
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as file:
+    history = json.load(file)["recent"][0]["history"]
+assert history["selected"] == sys.argv[2], history
+assert history["top_commit"] and history["top_commit"] != sys.argv[3], history
+PYTHON_RESUME
+    kill "$pid"
+    wait "$pid" 2>/dev/null || true
+    "$app" "$repo" >"$work/app.log" 2>&1 &
+    pid=$!
+    window=''
+    deadline=$((SECONDS + 30))
+    while (( SECONDS < deadline )); do
+        kill -0 "$pid" 2>/dev/null || fail "GPUI exited before restoring history."
+        windows=$(xdotool search --all --onlyvisible --pid "$pid" --name '^Git Graph \| gpui-smoke-repo$') || windows=''
+        if [[ -n $windows ]]; then
+            window=${windows%%$'\n'*}
+            break
+        fi
+        sleep 0.25
+    done
+    [[ -n $window ]] || fail "The restarted app did not open the fixture."
+    wait_text "resume-proof.txt" >/dev/null || fail "Restart did not restore selected commit details."
+    point=$(wait_text "Viewport resume marker") || fail "Restart did not restore the scrolled viewport."
+    read -r _ restored_y <<<"$point"
+    (( restored_y >= original_y - 32 && restored_y <= original_y + 32 )) ||
+        fail "The selected row moved more than one row after restart."
+    cp "$frame" "${screenshot%.png}-resume-after.png"
+    echo "GPUI restored the selected commit and scrolled viewport from Recent and after restart."
+}
+
 deadline=$((SECONDS + 30))
 while (( SECONDS < deadline )); do
     kill -0 "$pid" 2>/dev/null || fail "GPUI exited before rendering its repository."
@@ -341,6 +406,8 @@ PYTHON
                 fi
                 if [[ $journey == review ]]; then
                     review_working_changes
+                elif [[ $journey == resume ]]; then
+                    resume_history
                 elif [[ $journey == conflict ]]; then
                     review_conflict
                 elif [[ $journey == vietnamese ]]; then

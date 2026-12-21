@@ -95,6 +95,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
           xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' \
             bash scripts/smoke-gpui-linux.sh /usr/bin/git-graph-gpui gpui-candidate-review.png light review
+      - name: Restore selected commit and viewport in the installed Ubuntu app
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' \
+            bash scripts/smoke-gpui-linux.sh /usr/bin/git-graph-gpui gpui-candidate-resume.png light resume
       - name: Render the installed Ubuntu app on Wayland
         if: runner.os == 'Linux'
         shell: bash
@@ -161,6 +167,7 @@ jobs:
             gpui-candidate-installed.png
             gpui-candidate-review*.png
             gpui-candidate-wayland.png
+            gpui-candidate-resume*.png
           if-no-files-found: error
           retention-days: 3
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
