@@ -101,7 +101,12 @@ impl Desktop {
             let commit = &repo.view.commits[repo.view.rows[index].commit.expect("commit hit")];
             let id = commit.id.clone();
             if let Some(state) = &self.history_scroll {
-                state.scroll_to_reveal_item(index);
+                // GPUI drops offscreen height hints on initial layout and width changes.
+                // Anchor by row so distant hits and their expanded details can be laid out.
+                state.scroll_to(gpui::ListOffset {
+                    item_ix: index,
+                    offset_in_item: px(0.),
+                });
             }
             self.load_commit(repo, id, cx);
         }
