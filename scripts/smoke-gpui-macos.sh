@@ -102,10 +102,11 @@ func locate(_ label: String) -> CGPoint? {
                 request.recognitionLevel = .accurate
                 try VNImageRequestHandler(url: png, options: [:]).perform([request])
                 lastRecognized = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-                if let match = request.results?.first(where: {
-                    $0.topCandidates(1).first?.string.localizedCaseInsensitiveContains(label) == true
-                }) {
-                    let box = match.boundingBox
+                for candidate in request.results ?? [] {
+                    guard let text = candidate.topCandidates(1).first,
+                          let range = text.string.range(of: label, options: .caseInsensitive),
+                          let region = try? text.boundingBox(for: range) else { continue }
+                    let box = region.boundingBox
                     return CGPoint(x: x + box.midX * width, y: y + (1 - box.midY) * height)
                 }
             }
@@ -175,7 +176,11 @@ case "fetch":
     exit(0)
 case "pull":
     click("Sync status")
-    click("FF only")
+    click("Pull (FF only)")
+    guard locate("Pull complete") != nil else {
+        print("Native Pull did not report completion. Window: \(lastRecognized.joined(separator: " | "))")
+        exit(5)
+    }
     exit(0)
 case "push":
     click("Sync status")
