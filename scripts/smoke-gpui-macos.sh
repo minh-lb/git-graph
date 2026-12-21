@@ -144,6 +144,45 @@ func click(_ label: String) {
     up.post(tap: .cghidEventTap)
     Thread.sleep(forTimeInterval: 0.20)
 }
+let mode = CommandLine.arguments.count > 3 ? CommandLine.arguments[3] : "review"
+switch mode {
+case "commit":
+    click("Working Changes")
+    click("Commit message")
+    let message = Array("Native fixture commit".utf16)
+    guard app.isActive,
+          let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
+          let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else { exit(5) }
+    message.withUnsafeBufferPointer { text in
+        if let address = text.baseAddress {
+            down.keyboardSetUnicodeString(stringLength: text.count, unicodeString: address)
+        }
+    }
+    down.post(tap: .cghidEventTap)
+    up.post(tap: .cghidEventTap)
+    guard locate("Native fixture commit") != nil else {
+        print("The commit message did not appear in the app.")
+        exit(5)
+    }
+    click("Commit staged changes")
+    exit(0)
+case "fetch":
+    click("Fetch origin")
+    exit(0)
+case "pull":
+    click("Sync status")
+    click("FF only")
+    exit(0)
+case "push":
+    click("Sync status")
+    click("Push to")
+    exit(0)
+case "review":
+    break
+default:
+    exit(5)
+}
+
 click("Working Changes")
 click("fixture.txt")
 guard locate("Local uncommitted edit") != nil else {
@@ -238,3 +277,83 @@ test "$(git -C "$repo" rev-parse HEAD)" = "$head"
 git -C "$repo" show :fixture.txt | cmp - "$work/index-before"
 cmp "$repo/fixture.txt" "$work/working-before"
 echo "Installed app restored cached origin branch scope and fell back after the ref disappeared; HEAD, index content, and local edits were unchanged."
+
+# Continue with this disposable checkout and a bare local origin.
+git -C "$repo" config user.name Smoke
+git -C "$repo" config user.email smoke@example.invalid
+git -C "$repo" config commit.gpgsign false
+origin="$work/origin.git"
+peer="$work/peer"
+git init -q --bare -b main "$origin"
+git -C "$repo" remote add origin "$origin"
+git -C "$repo" push -q -u origin main
+git clone -q "$origin" "$peer"
+
+start_journey() {
+    HOME="$work/home" "$binary" "$repo" >"$work/app.log" 2>&1 &
+    pid=$!
+    local deadline=$((SECONDS + 30))
+    until "$work/check-window" "$pid"; do
+        if (( SECONDS >= deadline )) || ! kill -0 "$pid" 2>/dev/null; then
+            cat "$work/app.log" >&2
+            echo "The fixture app did not open for $1." >&2
+            return 1
+        fi
+        sleep 0.25
+    done
+    "$work/check-window" "$pid" "$work/$1.png" "$1"
+}
+
+wait_ref() {
+    local directory=$1 name=$2 expected=$3 deadline=$((SECONDS + 20))
+    until [[ $(git -C "$directory" rev-parse "$name" 2>/dev/null) == "$expected" ]]; do
+        if (( SECONDS >= deadline )) || ! kill -0 "$pid" 2>/dev/null; then
+            cat "$work/app.log" >&2
+            echo "The GUI did not update $name to the expected fixture commit." >&2
+            return 1
+        fi
+        sleep 0.25
+    done
+}
+
+git -C "$repo" add -- fixture.txt
+printf 'Not staged\n' >"$repo/keep.txt"
+start_journey commit
+deadline=$((SECONDS + 20))
+until [[ $(git -C "$repo" log -1 --format=%s) == "Native fixture commit" ]]; do
+    (( SECONDS < deadline )) && kill -0 "$pid" 2>/dev/null || { cat "$work/app.log" >&2; exit 1; }
+    sleep 0.25
+done
+local_tip=$(git -C "$repo" rev-parse HEAD)
+test "$(git -C "$repo" rev-parse HEAD^)" = "$head"
+test "$(git -C "$repo" diff-tree --no-commit-id --name-only -r HEAD)" = fixture.txt
+git -C "$repo" show HEAD:fixture.txt | cmp - "$work/working-before"
+printf 'Not staged\n' | cmp - "$repo/keep.txt"
+git -C "$repo" diff --cached --quiet
+test "$(git -C "$origin" rev-parse main)" = "$head"
+stop_app
+rm "$repo/keep.txt"
+echo "Installed macOS app committed exactly the staged content and did not push."
+
+start_journey push
+wait_ref "$origin" main "$local_tip"
+stop_app
+git -C "$peer" pull -q --ff-only
+printf 'Remote fixture update\n' >"$peer/remote.txt"
+git -C "$peer" add -- remote.txt
+git -C "$peer" -c user.name=Smoke -c user.email=smoke@example.invalid -c commit.gpgsign=false commit -qm "Remote fixture update"
+git -C "$peer" push -q origin main
+remote_tip=$(git -C "$peer" rev-parse HEAD)
+
+start_journey fetch
+wait_ref "$repo" refs/remotes/origin/main "$remote_tip"
+test "$(git -C "$repo" rev-parse HEAD)" = "$local_tip"
+test ! -e "$repo/remote.txt"
+stop_app
+
+start_journey pull
+wait_ref "$repo" HEAD "$remote_tip"
+cmp "$repo/remote.txt" "$peer/remote.txt"
+test -z "$(git -C "$repo" status --porcelain)"
+stop_app
+echo "Installed macOS app pushed the local commit, fetched without changing HEAD, and fast-forwarded to the remote commit."
