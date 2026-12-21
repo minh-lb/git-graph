@@ -134,7 +134,13 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.busy {
+        if !self.busy
+            && self
+                .repository
+                .as_ref()
+                .and_then(|repo| repo.view.refs.get(index))
+                .is_some_and(|branch| branch.kind == "remote")
+        {
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder(self.workspace.locale.text("New branch name"))
@@ -148,7 +154,7 @@ impl Desktop {
         }
     }
 
-    fn change_branch(&mut self, requested: Option<Change>, cx: &mut Context<Self>) {
+    fn change_branch(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -184,7 +190,7 @@ impl Desktop {
                 });
                 return;
             }
-            BranchForm::Manage { index, confirm, .. } => (index, confirm.or(requested)),
+            BranchForm::Manage { index, confirm, .. } => (index, confirm),
         };
         let (index, Some(change)) = choice else {
             return;
@@ -246,7 +252,7 @@ impl Desktop {
                         "create-branch-confirm",
                         self.workspace.locale.text("Create branch"),
                     )
-                    .on_click(cx.listener(|view, _, _, cx| view.change_branch(None, cx))),
+                    .on_click(cx.listener(|view, _, _, cx| view.change_branch(cx))),
                 ),
             BranchForm::Manage {
                 index,
@@ -255,13 +261,11 @@ impl Desktop {
             } => {
                 let repo = self.repository.as_ref()?;
                 let branch = repo.view.refs.get(*index)?;
-                let origin = branch.kind == "remote";
-                let scope = if origin { "origin" } else { "local" };
                 let name = &branch.name;
                 if let Some(action) = confirm {
                     let label = match action {
                         Change::Rename(next) => format!("Rename {name} to origin/{next}?"),
-                        Change::Delete => format!("Delete {scope} branch {name}?"),
+                        Change::Delete => format!("Delete origin branch {name}?"),
                     };
                     panel
                         .child(div().text_color(rgb(palette.accent)).child(label))
@@ -270,15 +274,15 @@ impl Desktop {
                                 "branch-change-confirm",
                                 self.workspace.locale.text("Confirm branch change"),
                             )
-                            .on_click(cx.listener(|view, _, _, cx| view.change_branch(None, cx))),
+                            .on_click(cx.listener(|view, _, _, cx| view.change_branch(cx))),
                         )
                 } else {
                     panel
-                        .child(format!("Manage {scope} branch · {name}"))
+                        .child(format!("Manage origin branch · {name}"))
                         .child(div().w(gpui::px(220.0)).child(Input::new(input)))
                         .child(
                             button("branch-rename", self.workspace.locale.text("Rename")).on_click(
-                                cx.listener(move |view, _, _, cx| {
+                                cx.listener(|view, _, _, cx| {
                                     if view.busy {
                                         return;
                                     }
@@ -286,12 +290,8 @@ impl Desktop {
                                         &mut view.branch_form
                                     {
                                         let name = input.read(cx).value().to_string();
-                                        if origin {
-                                            *confirm = Some(Change::Rename(name));
-                                            cx.notify();
-                                        } else {
-                                            view.change_branch(Some(Change::Rename(name)), cx);
-                                        }
+                                        *confirm = Some(Change::Rename(name));
+                                        cx.notify();
                                     }
                                 }),
                             ),

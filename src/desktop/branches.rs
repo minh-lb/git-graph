@@ -32,13 +32,11 @@ impl RepositoryView {
         edit: BranchEdit<'_>,
     ) -> Result<Result<Self, Error>, Error> {
         let apply = |index, action, new_name, confirmed: bool| {
-            let (target, source, tip) = self.explorer.branch_for_edit(index)?;
-            let destructive = action == BranchAction::Delete
-                || target == BranchTarget::Origin && action == BranchAction::Rename;
-            if destructive && !confirmed {
+            let (source, tip) = self.explorer.origin_branch_for_edit(index)?;
+            if !confirmed {
                 return Err(Error::CorruptData("confirm the branch change first"));
             }
-            branches::apply_reviewed(runner, self.path(), target, action, source, new_name, tip)
+            branches::apply_reviewed_origin(runner, self.path(), action, source, new_name, tip)
         };
         match edit {
             BranchEdit::Create {

@@ -61,10 +61,9 @@ pub fn apply(
     )
 }
 
-pub(crate) fn apply_reviewed(
+pub(crate) fn apply_reviewed_origin(
     runner: &GitRunner,
     repository: &Path,
-    target: BranchTarget,
     action: BranchAction,
     name: &str,
     new_name: Option<&str>,
@@ -74,7 +73,7 @@ pub(crate) fn apply_reviewed(
         runner,
         repository,
         BranchIntent {
-            target,
+            target: BranchTarget::Origin,
             action,
             name,
             new_name,
@@ -123,21 +122,6 @@ fn apply_intent(
 
     match target {
         BranchTarget::Local => {
-            if let Some(expected) = expected {
-                let actual = runner.run(
-                    repository,
-                    Operation::RevParse,
-                    ["--verify", "--end-of-options", &reference],
-                    b"",
-                    REPLY_LIMIT,
-                    &Cancellation::default(),
-                )?;
-                if !actual.status.success()
-                    || actual.stdout.strip_suffix(b"\n") != Some(expected.as_str().as_bytes())
-                {
-                    return Err(branch_changed());
-                }
-            }
             let args = match &change {
                 Change::Create(id) => vec!["--", name, id.as_str()],
                 Change::Rename(new, _) => vec!["-m", "--", name, new],

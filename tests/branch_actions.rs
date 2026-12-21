@@ -372,3 +372,51 @@ fn desktop_branch_actions_use_loaded_commit_and_require_explicit_confirmation() 
     assert!(!exists(bare, "refs/heads/renamed"));
     assert_eq!(git(path, &["branch", "--show-current"]), "main");
 }
+
+#[test]
+fn gpui_keeps_local_creation_but_refuses_manual_local_rename_and_delete() {
+    use git_graph::desktop::{BranchEdit, RepositoryView};
+
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path();
+    let id = fixture(path);
+    let runner = GitRunner::resolve().unwrap();
+    let repo = RepositoryView::open(&runner, path)
+        .unwrap()
+        .edit_branch(
+            &runner,
+            BranchEdit::Create {
+                target: BranchTarget::Local,
+                name: "keep-local",
+                commit: &id,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let index = repo
+        .view
+        .refs
+        .iter()
+        .position(|branch| branch.name == "keep-local")
+        .unwrap();
+    let rename = repo.edit_branch(
+        &runner,
+        BranchEdit::Rename {
+            index,
+            name: "must-not-exist",
+            confirmed: true,
+        },
+    );
+    assert!(rename.is_err());
+    let deletion = repo.edit_branch(
+        &runner,
+        BranchEdit::Delete {
+            index,
+            confirmed: true,
+        },
+    );
+    assert!(deletion.is_err());
+    assert!(!exists(path, "refs/heads/must-not-exist"));
+    assert_eq!(git(path, &["rev-parse", "refs/heads/keep-local"]), id);
+    assert_eq!(git(path, &["branch", "--show-current"]), "main");
+}

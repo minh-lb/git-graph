@@ -1179,7 +1179,7 @@ impl Render for Desktop {
             repo.view
                 .refs
                 .get(index)
-                .is_some_and(|reference| reference.kind != "tag")
+                .is_some_and(|reference| reference.kind == "remote")
         }) {
             sidebar = sidebar.child(
                 button(

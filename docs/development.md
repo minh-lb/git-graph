@@ -76,7 +76,7 @@ Use **Open Repository…** with a disposable Git checkout. This build covers nat
 
 **Sync status** shows the checked-out branch, upstream, and ahead/behind counts from cached refs. **Fetch origin** is explicit. Pull is fast-forward only, and Push never force-pushes. After fetching, preview local cleanup against the checked-out base branch, select eligible branches, then review and confirm deletion. The app refuses candidates whose tips changed since preview.
 
-To create a local or origin branch, open a commit and choose the corresponding **New branch** action. To rename or delete, select the branch in the sidebar, then select **Manage selected branch**. Deletion and origin renames require confirmation; origin updates also refuse a branch that moved since the displayed snapshot. Branch actions do not check out the new branch.
+To create a local or origin branch, open a commit and choose the corresponding **New branch** action. To rename or delete an origin branch, select it in the sidebar, then choose **Manage selected branch**. Both actions require confirmation and refuse a branch that moved since the displayed snapshot. Individual local rename and delete are not available in GPUI. Branch actions do not check out the new branch.
 
 ### GPUI native startup smoke on Linux
 
