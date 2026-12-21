@@ -59,7 +59,7 @@ jobs:
           path: gpui-baseline-candidates/*.deb
           if-no-files-found: error
           retention-days: 3
-      - name: Install .deb and launch the installed executable
+      - name: Upgrade the previous .deb and launch the installed executable
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -71,7 +71,20 @@ jobs:
           getconf GNU_LIBC_VERSION
           dpkg-deb -f "$pkg" Depends
           git --version
-          sudo apt-get install -y --no-install-recommends "$pkg" xvfb xauth xdotool imagemagick x11-utils
+          arch=$(dpkg --print-architecture)
+          case "$arch" in
+            amd64) checksum=e462e0fdaa4b60c85b2232a52bf042539aa3197c3208c1b4de97ac115fc15931 ;;
+            arm64) checksum=07de43b3aa653005b7916276e7b5e3aaa8ad3a8e925240cb3fd8e9813d803184 ;;
+            *) exit 1 ;;
+          esac
+          legacy="git-graph-0.4.0-ubuntu-$arch.deb"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$legacy" "https://github.com/minh-lb/git-graph/releases/download/v0.4.0/$legacy"
+          printf '%s  %s\n' "$checksum" "$RUNNER_TEMP/$legacy" | sha256sum -c -
+          sudo apt-get install -y --no-install-recommends "$RUNNER_TEMP/$legacy"
+          test -x /usr/bin/git-graph-desktop
+          # Same version in PR CI: force the normal package replacement path.
+          sudo apt-get install -y --reinstall --no-install-recommends "$pkg" xvfb xauth xdotool imagemagick x11-utils
+          test ! -e /usr/bin/git-graph-desktop
           test -s /usr/share/doc/git-graph/third-party/INDEX.txt
           cmp /usr/bin/git-graph-gpui desktop-gpui/target/release/git-graph-gpui
           xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh /usr/bin/git-graph-gpui gpui-candidate-installed.png
@@ -89,6 +102,37 @@ jobs:
           sudo apt-get install -y --no-install-recommends weston mesa-vulkan-drivers
           xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' \
             bash scripts/smoke-gpui-wayland.sh /usr/bin/git-graph-gpui gpui-candidate-wayland.png
+      - name: Record the minimum macOS version of the previous installer
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            arm64)
+              asset=git-graph-0.4.0-macos-apple-silicon.dmg
+              checksum=b01a10790b752e18730897991091e431f290c38177f93f7f4ee96f7b75129a3b
+              ;;
+            x86_64)
+              asset=git-graph-0.4.0-macos-intel.dmg
+              checksum=debb7f73b8d77f723dc592f988a8c9d9eb0a264d6e27b9188262097d0e0962d3
+              ;;
+            *) exit 1 ;;
+          esac
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$asset" "https://github.com/minh-lb/git-graph/releases/download/v0.4.0/$asset"
+          printf '%s  %s\n' "$checksum" "$RUNNER_TEMP/$asset" | shasum -a 256 -c -
+          mount=$(mktemp -d "$RUNNER_TEMP/tauri-dmg.XXXXXX")
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$RUNNER_TEMP/$asset"
+          trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
+          contents="$mount/Git Graph.app/Contents"
+          plist="$contents/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = 'io.github.minh-lb.git-graph'
+          if minimum=$(plutil -extract LSMinimumSystemVersion raw "$plist" 2>/dev/null); then
+            printf 'v0.4.0 app declared macOS minimum: %s\n' "$minimum"
+          else
+            echo 'v0.4.0 app did not declare LSMinimumSystemVersion'
+          fi
+          executable=$(plutil -extract CFBundleExecutable raw "$plist")
+          xcrun vtool -show-build "$contents/MacOS/$executable"
       - name: Verify the macOS DMG and restore repository scope
         if: runner.os == 'macOS'
         shell: bash
