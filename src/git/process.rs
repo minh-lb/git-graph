@@ -41,6 +41,7 @@ impl Cancellation {
 /// arguments and choose a cap appropriate for the parsed output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Operation {
+    Version,
     RevParse,
     SymbolicRef,
     ShowRef,
@@ -57,6 +58,7 @@ pub enum Operation {
 impl Operation {
     fn name(self) -> &'static str {
         match self {
+            Self::Version => "version",
             Self::RevParse => "rev-parse",
             Self::SymbolicRef => "symbolic-ref",
             Self::ShowRef => "show-ref",
@@ -192,6 +194,26 @@ impl GitRunner {
             .find(|path| path.is_file() && access(path, Access::EXEC_OK).is_ok())
             .map(|executable| Self { executable })
             .ok_or(Error::GitMissing)
+    }
+
+    /// Check the Git executable that this app actually found on PATH.
+    pub fn require_supported_version(&self, directory: &Path) -> Result<(), Error> {
+        let output = self
+            .run(
+                directory,
+                Operation::Version,
+                std::iter::empty::<&str>(),
+                b"",
+                1024,
+                &Cancellation::default(),
+            )?
+            .require_success(Operation::Version)?;
+        let (major, minor) = git_version(&output.stdout)
+            .ok_or(Error::CorruptData("unexpected Git version output"))?;
+        if (major, minor) < (2, 43) {
+            return Err(Error::UnsupportedGit { major, minor });
+        }
+        Ok(())
     }
 
     pub fn run(
@@ -457,6 +479,16 @@ impl GitRunner {
     }
 }
 
+fn git_version(output: &[u8]) -> Option<(u32, u32)> {
+    let version = std::str::from_utf8(output)
+        .ok()?
+        .strip_prefix("git version ")?
+        .split_whitespace()
+        .next()?;
+    let mut parts = version.split('.');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
 fn isolate(command: &mut Command, keys: impl IntoIterator<Item = OsString>) {
     // Unlike env_clear, keep HOME so Git still applies legitimate system and
     // user configuration, including ownership and safe.directory checks.
@@ -706,6 +738,46 @@ pub(super) fn diagnostic(stderr: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_version_parser_covers_upstream_ubuntu_and_apple_builds() {
+        assert_eq!(git_version(b"git version 2.43.0\n"), Some((2, 43)));
+        assert_eq!(git_version(b"git version 2.34.1\n"), Some((2, 34)));
+        assert_eq!(
+            git_version(b"git version 2.39.5 (Apple Git-154)\n"),
+            Some((2, 39))
+        );
+        assert_eq!(git_version(b"git version 3.0.0.rc0\n"), Some((3, 0)));
+        assert_eq!(git_version(b"unknown\n"), None);
+    }
+
+    #[test]
+    fn desktop_checks_the_resolved_git_executable_not_the_package_database() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let executable = dir.path().join("git");
+        let runner = GitRunner { executable };
+        let set_version = |version| {
+            std::fs::write(
+                &runner.executable,
+                format!("#!/bin/sh\nprintf 'git version {version}\\n'\n"),
+            )
+            .unwrap();
+            std::fs::set_permissions(&runner.executable, std::fs::Permissions::from_mode(0o700))
+                .unwrap();
+        };
+        set_version("2.34.1");
+        assert!(matches!(
+            runner.require_supported_version(dir.path()),
+            Err(Error::UnsupportedGit {
+                major: 2,
+                minor: 34
+            })
+        ));
+        set_version("2.43.0");
+        runner.require_supported_version(dir.path()).unwrap();
+    }
 
     #[test]
     fn patch_limit_preserves_complete_lines_and_distinguishes_exact_limit() {

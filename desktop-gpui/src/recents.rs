@@ -68,6 +68,7 @@ impl Desktop {
         self.save_history_position();
         let recents = self.workspace.entries().to_vec();
         self.work(cx, move |runner| {
+            runner.require_supported_version(&path)?;
             let mut repo = RepositoryView::open(runner, &path)?;
             // Saved entries use Git's resolved worktree root, not the selected alias.
             let saved = recents

@@ -84,7 +84,7 @@ Section: devel
 Priority: optional
 Architecture: $arch
 Maintainer: Git Graph contributors <minh-lb@users.noreply.github.com>
-Depends: ${deps#shlibs:Depends=}, git (>= 2.43), libvulkan1, mesa-vulkan-drivers | vulkan-icd, xdg-desktop-portal
+Depends: ${deps#shlibs:Depends=}, git, libvulkan1, mesa-vulkan-drivers | vulkan-icd, xdg-desktop-portal
 Recommends: xdg-desktop-portal-gtk | xdg-desktop-portal-backend
 Description: $description
 CONTROL

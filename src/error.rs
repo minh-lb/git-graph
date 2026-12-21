@@ -4,6 +4,8 @@ use std::io;
 pub enum Error {
     #[error("Git was not found. Install Git 2.43 or newer.")]
     GitMissing,
+    #[error("Found Git {major}.{minor}. Git Graph needs Git 2.43 or newer on its PATH.")]
+    UnsupportedGit { major: u32, minor: u32 },
     #[error("not a Git repository")]
     InvalidRepository,
     #[error("unsupported Git repository: {0}")]
