@@ -118,13 +118,15 @@ func locate(_ label: String) -> CGPoint? {
 
 // The hosted runner owns this disposable GUI session. Focus only its fixture app.
 guard let app = NSRunningApplication(processIdentifier: pid_t(pid)) else { exit(3) }
-_ = app.activate(options: [])
+let activationRequested = app.activate(options: [])
 let focusDeadline = Date().addingTimeInterval(5)
-while !app.isActive && Date() < focusDeadline {
-    Thread.sleep(forTimeInterval: 0.1)
+while !app.isActive && !app.isTerminated && Date() < focusDeadline {
+    // AppKit refreshes NSRunningApplication's changing properties on main run-loop turns.
+    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
 }
-guard app.isActive else {
-    print("The installed fixture app could not become active.")
+guard app.isActive && !app.isTerminated else {
+    let foregroundPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
+    print("The installed fixture app could not become active (activation requested: \(activationRequested), fixture PID: \(pid), foreground PID: \(foregroundPID), terminated: \(app.isTerminated)).")
     exit(3)
 }
 func click(_ label: String) {
