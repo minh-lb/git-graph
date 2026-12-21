@@ -1462,7 +1462,7 @@ fn main() {
                 ..Default::default()
             },
             move |window, cx| {
-                cx.new(|cx| {
+                cx.new(|cx: &mut Context<Desktop>| {
                     let mut desktop = Desktop::default();
                     desktop.load_workspace();
                     desktop._save_on_quit = Some(cx.on_app_quit(|view, _| {
