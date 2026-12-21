@@ -151,7 +151,7 @@ jobs:
           set -euo pipefail
           pkg=$(find "$PWD/gpui-candidates" -type f -name '*.dmg' -print -quit)
           test -n "$pkg"
-          GPUI_APP_NAME='Git Graph' GPUI_BUNDLE_ID='io.github.minh-lb.git-graph' \
+          GPUI_TEST_SCREENSHOT=gpui-candidate-installed.png GPUI_APP_NAME='Git Graph' GPUI_BUNDLE_ID='io.github.minh-lb.git-graph' \
             bash scripts/smoke-gpui-macos.sh "$pkg" "${GPUI_PREVIOUS_DMG:?missing verified previous DMG}"
       - name: Check stock macOS GUI automation capabilities
         if: runner.os == 'macOS'

@@ -55,7 +55,7 @@ case "$(uname -s)" in
                 "$stage/usr/share/doc/$package/gpui-platform-linux-$notice"
         done
         python3 "$repo/scripts/gpui-notices.py" "$repo/desktop-gpui/Cargo.toml" \
-            "$stage/usr/share/doc/$package/third-party" "${notice_options[@]}"
+            "$stage/usr/share/doc/$package/third-party" ${notice_options[@]+"${notice_options[@]}"}
         install -Dm644 "$repo/src-tauri/icons/256x256.png" "$stage/usr/share/icons/hicolor/256x256/apps/$id.png"
         mkdir -p "$stage/DEBIAN" "$stage/usr/share/applications" "$work/debian"
         cat >"$stage/usr/share/applications/$id.desktop" <<DESKTOP
@@ -122,7 +122,7 @@ with open(file, "wb") as output:
     }, output)
 PYTHON
         python3 "$repo/scripts/gpui-notices.py" "$repo/desktop-gpui/Cargo.toml" \
-            "$app/Contents/Resources/third-party" "${notice_options[@]}"
+            "$app/Contents/Resources/third-party" ${notice_options[@]+"${notice_options[@]}"}
         plutil -lint "$app/Contents/Info.plist"
         codesign --force --sign - "$app"
         codesign --verify --deep --strict "$app"

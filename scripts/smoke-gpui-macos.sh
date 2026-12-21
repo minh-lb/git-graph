@@ -437,3 +437,8 @@ PYTHON
 cmp "$legacy_catalog" "$work/legacy-before"
 stop_app
 echo "Installed macOS app imported the pinned Tauri shortcut without modifying the old catalog."
+
+if [[ -n ${GPUI_TEST_SCREENSHOT:-} ]]; then
+    test -s "$work/diff.png"
+    cp -- "$work/diff.png" "$GPUI_TEST_SCREENSHOT"
+fi
