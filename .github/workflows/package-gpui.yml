@@ -7,6 +7,8 @@ on:
       - desktop-gpui/**
       - scripts/package-gpui.sh
       - scripts/gpui-notices.py
+      - scripts/test-gpui-notices.py
+      - scripts/gpui-notices-fallback/**
       - scripts/bench-native-linux.py
       - scripts/gpui-smoke-find.py
       - scripts/smoke-gpui-linux.sh
@@ -45,6 +47,8 @@ jobs:
           sudo apt-get install -y dpkg-dev libasound2-dev libfontconfig1-dev libfreetype6-dev libssl-dev libvulkan-dev libwayland-dev libx11-dev libxcb-render-util0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libdbus-1-dev
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable build --release --locked --manifest-path desktop-gpui/Cargo.toml
+      - name: Test notice collection and fail-closed checks
+        run: python3 scripts/test-gpui-notices.py
       - name: Build installer with release package identity
         shell: bash
         run: bash scripts/package-gpui.sh desktop-gpui/target/release/git-graph-gpui gpui-candidates release

@@ -1,0 +1,10 @@
+{
+  "crate": "https://static.crates.io/crates/seahash/seahash-4.1.0.crate",
+  "crate_sha256": "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b",
+  "files": {
+    "COPYRIGHT.debian": {
+      "sha256": "268296361f3ec03e3dfb8a893c35318226119c818f5e8b7866d209e24beda60f",
+      "source": "https://metadata.ftp-master.debian.org/changelogs/main/r/rust-seahash/rust-seahash_4.1.0-1_copyright"
+    }
+  }
+}

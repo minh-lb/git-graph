@@ -1,0 +1,10 @@
+{
+  "crate": "https://static.crates.io/crates/objc2-app-kit/objc2-app-kit-0.2.2.crate",
+  "crate_sha256": "e4e89ad9e3d7d297152b17d39ed92cd50ca8063a89a9fa569046d41568891eff",
+  "files": {
+    "2-LICENSE.txt": {
+      "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+      "source": "https://github.com/madsmtm/objc2@e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt"
+    }
+  }
+}

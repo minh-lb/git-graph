@@ -1,0 +1,14 @@
+{
+  "crate": "https://static.crates.io/crates/pathfinder_geometry/pathfinder_geometry-0.5.1.crate",
+  "crate_sha256": "0b7b7e7b4ea703700ce73ebf128e1450eb69c3a8329199ffbfb9b2a0418e5ad3",
+  "files": {
+    "COPYRIGHT.debian": {
+      "sha256": "35aadf3ea3108cddd08dab781a88d7e836f2eda1287debf86813244f14b59544",
+      "source": "https://metadata.ftp-master.debian.org/changelogs/main/r/rust-pathfinder-geometry/rust-pathfinder-geometry_0.5.1-1_copyright"
+    },
+    "LICENSE-APACHE": {
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "source": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+    }
+  }
+}

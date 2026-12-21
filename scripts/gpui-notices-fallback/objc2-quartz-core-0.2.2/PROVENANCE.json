@@ -1,0 +1,10 @@
+{
+  "crate": "https://static.crates.io/crates/objc2-quartz-core/objc2-quartz-core-0.2.2.crate",
+  "crate_sha256": "e42bee7bff906b14b167da2bac5efe6b6a07e6f7c0a21a7308d40c960242dc7a",
+  "files": {
+    "2-LICENSE.txt": {
+      "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+      "source": "https://github.com/madsmtm/objc2@e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt"
+    }
+  }
+}

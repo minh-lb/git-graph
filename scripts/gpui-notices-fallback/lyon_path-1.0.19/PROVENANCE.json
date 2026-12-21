@@ -1,0 +1,14 @@
+{
+  "crate": "https://static.crates.io/crates/lyon_path/lyon_path-1.0.19.crate",
+  "crate_sha256": "5c463f9c428b7fc5ec885dcd39ce4aa61e29111d0e33483f6f98c74e89d8621e",
+  "files": {
+    "2-LICENSE-APACHE": {
+      "sha256": "216486f29671a4262efe32af6d84a75bef398127f8c5f369b5c8305983887a06",
+      "source": "https://github.com/nical/lyon@56219c95c658d4f39de7b190d98e57d5773ba241/LICENSE-APACHE"
+    },
+    "2-LICENSE-MIT": {
+      "sha256": "80f275e90d799911ed3830a7f242a2ef5a4ade2092fe0aa07bfb2d2cf2f2b95e",
+      "source": "https://github.com/nical/lyon@56219c95c658d4f39de7b190d98e57d5773ba241/LICENSE-MIT"
+    }
+  }
+}

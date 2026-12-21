@@ -1,0 +1,14 @@
+{
+  "crate": "https://static.crates.io/crates/mac/mac-0.1.1.crate",
+  "crate_sha256": "c41e0c4fef86961ac6d6f8a82609f55f31b05e4fce149ac5710e439df7619ba4",
+  "files": {
+    "COPYRIGHT.debian": {
+      "sha256": "0ac68658a0b05da7a618a2362c6472381bec6a4f91d2a1cd9501cf34fe41118b",
+      "source": "https://metadata.ftp-master.debian.org/changelogs/main/r/rust-mac/rust-mac_0.1.1-1_copyright"
+    },
+    "LICENSE-APACHE": {
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "source": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+    }
+  }
+}
