@@ -108,15 +108,39 @@ def window_for(pid):
         return None
 
 
+def process_tree_memory(pid):
+    """Snapshot Linux RSS/PSS for the app and its live descendant processes."""
+    records = [tuple(map(int, line.split())) for line in
+               sp.check_output(["ps", "-eo", "pid=,ppid=,rss="], text=True).splitlines()]
+    tree = {pid}
+    while True:
+        expanded = tree | {child for child, parent, _ in records if parent in tree}
+        if expanded == tree:
+            break
+        tree = expanded
+    rss = sum(kib for child, _, kib in records if child in tree)
+    pss = []
+    for child in sorted(tree):
+        try:
+            lines = Path(f"/proc/{child}/smaps_rollup").read_text().splitlines()
+            pss.append(int(next(line.split()[1] for line in lines if line.startswith("Pss:"))))
+        except (OSError, StopIteration):
+            # Do not silently report an incomplete proportional-memory total.
+            return {"rss_kib": rss, "pss_kib": None, "processes": len(tree)}
+    return {"rss_kib": rss, "pss_kib": sum(pss), "processes": len(tree)}
+
+
 def trial(app, binary, row, repo, work, evidence, reference):
     env = seed(work, repo, app)
     with (work / "app.log").open("wb") as log:
+        launch_start = time.perf_counter_ns()
         process = sp.Popen([binary], env=env, stdout=log, stderr=sp.STDOUT)
         try:
             window = wait_for(process, "the recent screen window", lambda: window_for(process.pid))
             x("windowmove", window, "0", "0", "windowsize", "--sync", window, *map(str, SCREEN))
             x("windowfocus", "--sync", window)
             point = wait_for(process, "the fixture in Recent", lambda: locate(frame(), NAME, work))
+            startup_observed_ms = (time.perf_counter_ns() - launch_start) / 1e6
             if app == "tauri":
                 top, bottom = max(0, point[1] - 16), min(SCREEN[1], point[1] + 17)
                 button = locate(frame((0, top, SCREEN[0], bottom)), "Open", work)
@@ -146,8 +170,11 @@ def trial(app, binary, row, repo, work, evidence, reference):
                 image = frame(box)
                 end = time.perf_counter_ns()
                 if image.tobytes() == pixels:
+                    time.sleep(1.0)
                     return {"sample": row, "observed_ms": (end - start) / 1e6,
-                            "sampling_gap_ms": (end - previous) / 1e6}
+                            "sampling_gap_ms": (end - previous) / 1e6,
+                            "startup_ocr_observed_ms": startup_observed_ms,
+                            **process_tree_memory(process.pid)}
                 previous = before_grab
                 time.sleep(0.006)
             raise RuntimeError("The calibrated top-commit pixels did not match within 5 seconds")
@@ -189,6 +216,13 @@ def benchmark(tauri, gpui, evidence, samples):
     for app, records in rows.items():
         values = sorted(row["observed_ms"] for row in records)
         sampling = statistics.median(r["sampling_gap_ms"] for r in records)
+        startup = statistics.median(r["startup_ocr_observed_ms"] for r in records)
+        rss = statistics.median(r["rss_kib"] for r in records)
+        pss = [r["pss_kib"] for r in records if r["pss_kib"] is not None]
+        print(f"{app}: startup through OCR p50={startup:.1f} ms; "
+              f"post-open RSS p50={rss / 1024:.1f} MiB; "
+              f"PSS p50={statistics.median(pss) / 1024:.1f} MiB ({len(pss)}/{len(records)} samples)"
+              if pss else f"{app}: startup through OCR p50={startup:.1f} ms; RSS p50={rss / 1024:.1f} MiB; PSS unavailable")
         print(f"{app}: p50={statistics.median(values):.1f} ms; "
               f"p95={values[math.ceil(0.95 * len(values)) - 1]:.1f} ms; n={len(values)}; "
               f"median capture gap={sampling:.1f} ms")

@@ -27,7 +27,12 @@ use gpui::{
     App, Bounds, Context, Div, Entity, PathPromptOptions, Window, WindowBounds, WindowOptions,
     canvas, div, fill, point, prelude::*, px, rgb, size,
 };
-use gpui_base::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::{
+    Sizable,
+    button::{Button, ButtonVariants},
+    input::{InputEvent, Textarea, TextareaState},
+    theme::{Theme as KitTheme, ThemeMode},
+};
 use std::{collections::BTreeSet, sync::Arc};
 
 use workspace::{Locale, RefGroup, Theme};
@@ -117,19 +122,11 @@ struct Desktop {
 
 impl Desktop {
     fn apply_input_theme(&self, cx: &mut App) {
-        let theme = gpui_base::Theme::global_mut(cx);
-        let (appearance, colors) = match self.workspace.theme {
-            Theme::Dark => (
-                gpui_base::ThemeAppearance::Dark,
-                gpui_base::ColorTokens::dark(),
-            ),
-            Theme::Light => (
-                gpui_base::ThemeAppearance::Light,
-                gpui_base::ColorTokens::light(),
-            ),
+        let mode = match self.workspace.theme {
+            Theme::Dark => ThemeMode::Dark,
+            Theme::Light => ThemeMode::Light,
         };
-        theme.appearance = appearance;
-        theme.tokens.colors = colors;
+        KitTheme::change(mode, None, cx);
     }
 
     fn finish(&mut self, result: Result<Loaded, String>, cx: &mut Context<Self>) {
@@ -709,6 +706,10 @@ impl Desktop {
     }
 }
 
+fn toolbar_button(id: impl Into<gpui::ElementId>, label: impl Into<gpui::SharedString>) -> Button {
+    Button::new(id).ghost().small().compact().label(label)
+}
+
 fn button(
     id: impl Into<gpui::ElementId>,
     text: impl Into<gpui::SharedString>,
@@ -913,12 +914,12 @@ impl Render for Desktop {
                         )
                     })
                     .child(
-                        button("open", self.workspace.locale.text("Open Repository…"))
+                        toolbar_button("open", self.workspace.locale.text("Open Repository…"))
                             .on_click(cx.listener(|view, _, _, cx| view.open(cx))),
                     )
                     .when(self.repository.is_some(), |bar| {
                         bar.child(
-                            button(
+                            toolbar_button(
                                 "recent-repositories-toggle",
                                 self.workspace.locale.text(if self.showing_recents {
                                     "Back to history"
@@ -940,17 +941,20 @@ impl Render for Desktop {
                             && !matches!(self.comparison, CompareMode::Results(_)),
                         |bar| {
                             bar.child(
-                                button("find-commits", self.workspace.locale.text("Find commits"))
-                                    .on_click(cx.listener(|view, _, window, cx| {
-                                        view.open_search(window, cx)
-                                    })),
+                                toolbar_button(
+                                    "find-commits",
+                                    self.workspace.locale.text("Find commits"),
+                                )
+                                .on_click(
+                                    cx.listener(|view, _, window, cx| view.open_search(window, cx)),
+                                ),
                             )
                         },
                     )
                     .child(self.workspace.locale.text(if self.busy {
                         "Loading…"
                     } else {
-                        "GPUI development build"
+                        "GPUI Kit preview"
                     })),
             );
         if self.language_menu {
@@ -1453,36 +1457,39 @@ impl Desktop {
 
 fn main() {
     let path = launch::repository_arg(std::env::args_os().skip(1));
-    gpui_platform::application().run(move |cx: &mut App| {
-        gpui_base::init(cx);
-        let bounds = Bounds::centered(None, size(px(1200.), px(760.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
-            move |window, cx| {
-                cx.new(|cx: &mut Context<Desktop>| {
-                    let mut desktop = Desktop::default();
-                    desktop.load_workspace();
-                    desktop._save_on_quit = Some(cx.on_app_quit(|view, _| {
-                        view.save_history_position();
-                        async {}
-                    }));
-                    let entity = cx.weak_entity();
-                    window.on_window_should_close(cx, move |_, cx| {
-                        let _ = entity.update(cx, |view, _| view.save_history_position());
-                        true
-                    });
-                    desktop.apply_input_theme(cx);
-                    if let Some(path) = path {
-                        desktop.load_repository_path(path, cx);
-                    }
-                    desktop
-                })
-            },
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(move |cx: &mut App| {
+            gpui_kit::init(cx);
+            let bounds = Bounds::centered(None, size(px(1200.), px(760.)), cx);
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    ..Default::default()
+                },
+                cx,
+                move |window, cx| {
+                    cx.new(|cx: &mut Context<Desktop>| {
+                        let mut desktop = Desktop::default();
+                        desktop.load_workspace();
+                        desktop._save_on_quit = Some(cx.on_app_quit(|view, _| {
+                            view.save_history_position();
+                            async {}
+                        }));
+                        let entity = cx.weak_entity();
+                        window.on_window_should_close(cx, move |_, cx| {
+                            let _ = entity.update(cx, |view, _| view.save_history_position());
+                            true
+                        });
+                        desktop.apply_input_theme(cx);
+                        if let Some(path) = path {
+                            desktop.load_repository_path(path, cx);
+                        }
+                        desktop
+                    })
+                },
+            )
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
 }

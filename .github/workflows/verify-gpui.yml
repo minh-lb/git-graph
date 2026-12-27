@@ -63,3 +63,38 @@ jobs:
         with:
           name: gpui-smoke-${{ matrix.os }}
           path: gpui-smoke-*.png
+
+  kit-benchmark:
+    name: GPUI Kit vs Tauri (Ubuntu amd64)
+    if: github.event_name == 'pull_request' && github.head_ref == 'experiment/gpui-kit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install build and benchmark dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig1-dev libfreetype6-dev libssl-dev libvulkan-dev libwayland-dev libx11-dev libxcb-render-util0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libdbus-1-dev xvfb xauth xdotool imagemagick x11-utils python3-pil tesseract-ocr tesseract-ocr-eng mesa-vulkan-drivers
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable build --release --locked --manifest-path desktop-gpui/Cargo.toml
+      - name: Install verified Tauri baseline
+        run: |
+          pkg=git-graph-0.4.0-ubuntu-amd64.deb
+          curl -fsSL --retry 3 -o "$pkg" "https://github.com/minh-lb/git-graph/releases/download/v0.4.0/$pkg"
+          printf 'e462e0fdaa4b60c85b2232a52bf042539aa3197c3208c1b4de97ac115fc15931  %s\n' "$pkg" | sha256sum -c -
+          sudo apt-get install -y --no-install-recommends "$PWD/$pkg"
+      - name: Compare visible native repo opening
+        run: |
+          xvfb-run -a -s '-screen 0 1600x880x24 -nolisten tcp -noreset' /usr/bin/python3 scripts/bench-native-linux.py --tauri /usr/bin/git-graph-desktop --gpui desktop-gpui/target/release/git-graph-gpui --evidence kit-benchmark --samples 10
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: gpui-kit-benchmark-evidence
+          path: kit-benchmark/
+          if-no-files-found: warn
+          retention-days: 7

@@ -179,6 +179,9 @@ PYTHON
     wait_text "Working Changes" >/dev/null || fail "Escape did not dismiss the diff."
     echo "GPUI switched diff modes, staged only the selected line, and dismissed the diff with Escape."
 
+    click_text "Find commits"
+    wait_text "Loaded commits" >/dev/null || fail "The toolbar search button did not open the search panel."
+    xdotool key Escape
     xdotool key ctrl+f
     wait_text "Loaded commits" >/dev/null || fail "Ctrl+F did not open native commit search."
     xdotool type --clearmodifiers 'Fixture commit 4'

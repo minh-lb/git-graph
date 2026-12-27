@@ -1,6 +1,6 @@
 use super::{CompareMode, Desktop, Loaded, button, search};
 use gpui::{Context, Div, Entity, Subscription, Window, div, prelude::*, px, rgb};
-use gpui_base::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use std::{collections::HashMap, sync::Arc};
 
 pub struct SearchPanel {

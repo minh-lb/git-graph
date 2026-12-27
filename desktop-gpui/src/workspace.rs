@@ -311,7 +311,7 @@ impl Locale {
             "Clear ref filter" => "Bỏ lọc nhánh và tag",
             "No matching refs" => "Không tìm thấy nhánh hoặc tag",
             "Forget" => "Bỏ mục này",
-            "GPUI development build" => "Bản phát triển GPUI",
+            "GPUI Kit preview" => "Bản thử nghiệm GPUI Kit",
             "Hide branch sidebar" => "Ẩn danh sách nhánh",
             "Hide origin" => "Ẩn origin",
             "Include origin" => "Hiện origin",

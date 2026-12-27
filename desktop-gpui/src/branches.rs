@@ -1,6 +1,6 @@
 use git_graph::{desktop::BranchEdit, git::branches::BranchTarget};
 use gpui::{Context, Entity, IntoElement, Subscription, Window, div, prelude::*, rgb};
-use gpui_base::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 use super::{Desktop, Loaded, button, ref_search, search};
 
