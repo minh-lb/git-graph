@@ -63,7 +63,8 @@ for pkg_id in sorted(seen, key=lambda i: (packages[i]["name"], packages[i]["vers
             copied.append(str(relative))
     license_name = pkg.get("license") or "no SPDX expression"
     supplement = fallbacks / entry.name
-    if not copied and supplement.is_dir():
+    # A crate can supply an asset notice but omit the code license.
+    if supplement.is_dir():
         provenance = supplement / "PROVENANCE.json"
         sources = json.loads(provenance.read_text(encoding="utf-8"))
         if not sources["files"]:
@@ -75,8 +76,12 @@ for pkg_id in sorted(seen, key=lambda i: (packages[i]["name"], packages[i]["vers
             src = supplement / filename
             if hashlib.sha256(src.read_bytes()).hexdigest() != source["sha256"]:
                 sys.exit(f"Fallback file failed checksum for {pkg_id}: {filename}")
-            shutil.copyfile(src, entry / filename)
-            copied.append(filename)
+            target = entry / filename
+            if target.exists() and target.read_bytes() != src.read_bytes():
+                sys.exit(f"Fallback conflicts with packaged notice for {pkg_id}: {filename}")
+            if not target.exists():
+                shutil.copyfile(src, target)
+                copied.append(filename)
         shutil.copyfile(provenance, entry / provenance.name)
         copied.append(provenance.name)
     if not copied:

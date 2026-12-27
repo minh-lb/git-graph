@@ -18,3 +18,18 @@ The experimental verification workflow builds the optimized Kit executable on Ub
 ## Run locally (development only)
 
 Follow the existing native build prerequisites, then `cargo run --locked --manifest-path desktop-gpui/Cargo.toml -- /path/to/repo`. Use a disposable repository or a read-only exploration workflow during evaluation; do not install over the Tauri release.
+
+## Initial benchmark (2026-12-27)
+
+[Run 52112243738](https://github.com/minh-lb/git-graph/actions/runs/52112243738), [raw evidence](https://github.com/minh-lb/git-graph/actions/runs/52112243738/artifacts/17977412888), experiment commit `c60bfce`, Tauri v0.4.0, Ubuntu 24.04 amd64 under Xvfb/software graphics, ten alternating timed trials after one calibration per app:
+
+| Metric | Tauri | GPUI Kit |
+| --- | ---: | ---: |
+| Visible repository opening p50 | 1079.5 ms | 187.5 ms |
+| Visible repository opening p95 | 1113.5 ms | 191.0 ms |
+| Median capture gap | 38.7 ms | 25.4 ms |
+| Startup through OCR p50 (coarse) | 2573.3 ms | 1430.2 ms |
+| Post-open process-tree RSS p50 | 741.4 MiB | 218.3 MiB |
+| Post-open process-tree PSS p50 | 555.9 MiB | 196.2 MiB |
+
+Four native verification matrix jobs and the benchmark passed. These results are for the specified fixture and VM only. They do not isolate the effect of Kit versus the earlier non-Kit GPUI branch. The package workflow identified missing license files in published dependency crates, and the follow-up provides exact upstream license notices with crate checksums and source commit provenance; public package uploads remain disabled. The release identity gate remains strict.

@@ -29,8 +29,11 @@ class NoticeTests(unittest.TestCase):
                             manifest_path=str(folder / "Cargo.toml"), source="registry+fixture")
             packages = [package("git-graph-gpui", "0.4.0", None, False),
                         package("accesskit", "0.24.1", "MIT OR Apache-2.0", False),
-                        package("option-ext", "0.2.0", "MPL-2.0", True)]
+                        package("option-ext", "0.2.0", "MPL-2.0", True),
+                        package("gpui-kit-assets", "1.0.0", "Apache-2.0", True)]
             packages[0]["source"] = None
+            asset_notice = work / "gpui-kit-assets-1.0.0" / "LICENSE"
+            asset_notice.rename(asset_notice.with_name("LICENSE-LUCIDE"))
             def publish(packages):
                 deps = [dict(pkg=p["id"], dep_kinds=[dict(kind=None)]) for p in packages[1:]]
                 nodes = [dict(id=packages[0]["id"], deps=deps)]
@@ -48,6 +51,8 @@ class NoticeTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue((destination / "accesskit-0.24.1" / "PROVENANCE.json").is_file())
             self.assertTrue((destination / "option-ext-0.2.0" / "option-ext-0.2.0.crate").is_file())
+            self.assertTrue((destination / "gpui-kit-assets-1.0.0" / "LICENSE-LUCIDE").is_file())
+            self.assertTrue((destination / "gpui-kit-assets-1.0.0" / "1-LICENSE-APACHE").is_file())
             packages.append(package("unknown", "0.1.0", "MIT", False))
             publish(packages)
             result = collect(work / "missing")

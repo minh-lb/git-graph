@@ -1,0 +1,10 @@
+{
+  "crate": "https://static.crates.io/crates/rust-i18n-support/rust-i18n-support-4.2.4.crate",
+  "crate_sha256": "e806c2a9701cbd6043992cd935c30cb1fdb128fa15e7b506f3b46f97045737c0",
+  "files": {
+    "1-LICENSE": {
+      "sha256": "d6fde6c28ecbccfc7f6d97c0badbb14bbea2cc8f5e81a8c1537204bdfed9a6d5",
+      "source": "https://github.com/longbridge/rust-i18n@5f3ea5ba03395f2f2908e3587e01788cfdfd3555/LICENSE"
+    }
+  }
+}
