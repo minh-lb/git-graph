@@ -67,6 +67,19 @@ pub struct WorkingDiff {
     pub version: String,
 }
 
+impl WorkingDiff {
+    /// Raw patch row indices for interactive partial staging. A supported
+    /// patch has exactly four file header rows before the first hunk.
+    pub fn selectable_lines(&self) -> impl Iterator<Item = usize> + '_ {
+        self.text
+            .split_terminator('\n')
+            .enumerate()
+            .skip(4)
+            .filter(|(_, line)| self.partial && line.starts_with(['+', '-']))
+            .map(|(index, _)| index)
+    }
+}
+
 pub struct WorkingTree {
     root: PathBuf,
     git_dir: PathBuf,
@@ -166,6 +179,58 @@ impl WorkingTree {
         Ok(joined)
     }
 
+    /// Recheck the selected conflict before opening its file. Launch only
+    /// known system text editors, never a command supplied by the repository.
+    pub fn open_conflict_editor(&self, runner: &GitRunner, id: usize) -> Result<(), Error> {
+        let path = self.conflict_editor_target(runner, id)?;
+        #[cfg(target_os = "macos")]
+        {
+            let unavailable = || Error::EditorUnavailable("Could not open the system text editor.");
+            let status = std::process::Command::new("/usr/bin/open")
+                .args(["-t", "--"])
+                .arg(&path)
+                .status()
+                .map_err(|_| unavailable())?;
+            if !status.success() {
+                return Err(unavailable());
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let mut child = [
+                "/usr/bin/gnome-text-editor",
+                "/usr/bin/gedit",
+                "/usr/bin/kate",
+                "/usr/bin/mousepad",
+            ]
+            .into_iter()
+            .find_map(|program| {
+                std::process::Command::new(program)
+                    .arg(&path)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .ok()
+            })
+            .ok_or(Error::EditorUnavailable(
+                "No supported text editor found. Open the file in your own editor.",
+            ))?;
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            let _ = path;
+            return Err(Error::EditorUnavailable(
+                "Open the file in your own editor.",
+            ));
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        Ok(())
+    }
+
     pub fn diff(&self, runner: &GitRunner, entry: usize) -> Result<WorkingDiff, Error> {
         let entry = self.entry(entry)?;
         self.check(runner)?;
@@ -233,6 +298,10 @@ impl WorkingTree {
         lines: Option<&[usize]>,
     ) -> Result<(), Error> {
         self.change(runner, id, version, lines, true)
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.root
     }
 
     pub fn commit(&self, runner: &GitRunner, message: &str) -> Result<String, Error> {

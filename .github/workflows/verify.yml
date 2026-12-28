@@ -1,4 +1,4 @@
-name: Verify desktop
+name: Verify Git core
 
 on:
   pull_request:
@@ -23,18 +23,8 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: |
           cargo +stable fmt --all -- --check
-          cargo +stable fmt --manifest-path src-tauri/Cargo.toml --all -- --check
           cargo +stable clippy --locked --all-targets -- -D warnings
           cargo +stable test --locked --all-targets
           python3 scripts/check-git-framing.py
-  interface:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - run: npm ci --ignore-scripts
-      - run: npm test
-      - run: npx playwright install --with-deps chromium --only-shell
-      - run: npm run test:browser
+          python3 scripts/test-gpui-notices.py
+          python3 scripts/test-release-version.py

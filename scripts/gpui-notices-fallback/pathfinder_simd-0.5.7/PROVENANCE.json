@@ -1,0 +1,14 @@
+{
+  "crate": "https://static.crates.io/crates/pathfinder_simd/pathfinder_simd-0.5.7.crate",
+  "crate_sha256": "866282e66a5609f51217181eecb81cf4f2bf78c79d41b662f9cf711e0fcb60ff",
+  "files": {
+    "1-LICENSE-APACHE": {
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "source": "https://github.com/servo/pathfinder@c1baff34ca00e0fa77d9f5ca015dbbdc0b5268c0/LICENSE-APACHE"
+    },
+    "1-LICENSE-MIT": {
+      "sha256": "0621878e61f0d0fda054bcbe02df75192c28bde1ecc8289cbd86aeba2dd72720",
+      "source": "https://github.com/servo/pathfinder@c1baff34ca00e0fa77d9f5ca015dbbdc0b5268c0/LICENSE-MIT"
+    }
+  }
+}

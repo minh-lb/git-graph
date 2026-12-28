@@ -1,10 +1,10 @@
 # Git Graph
 
-A desktop app for exploring Git history and managing branches on **macOS and Ubuntu**. See commit ancestry, branch and tag labels, changed files and diffs in one window. Git Graph opens from the desktop launcher; there is no command-line interface.
+A native Rust desktop app built with GPUI Kit for exploring Git history and managing branches on **macOS and Ubuntu**. See commit ancestry, branch and tag labels, changed files and diffs in one window. Git Graph opens from the desktop launcher; there is no command-line interface.
 
 ## Install
 
-**Use a prebuilt installer from GitHub Releases.** No cloning, Rust, or Node.js needed.
+**Use a prebuilt installer from GitHub Releases.** No cloning, Rust, or Node.js needed. The published v0.4.0 installers below are the previous Tauri version; the native GPUI Kit source on main is version 0.5.0 and is not published until its release tag exists.
 
 | System | Download v0.4.0 |
 | --- | --- |
@@ -44,16 +44,16 @@ For download verification, use [SHA256SUMS.txt](https://github.com/minh-lb/git-g
 
 ## Use
 
-The interface below is for v0.4.0 and newer. v0.3.0 does not include inline commit details, the new Working Changes row, or the language switcher.
+The following describes the GPUI Kit app (source version 0.5.0). For v0.4.0, see [the versioned README](https://github.com/minh-lb/git-graph/blob/v0.4.0/README.md). Native GPUI builds support Ubuntu 22.04+ and macOS 15+. Before upgrading, copy any pending commit-message drafts from v0.4.0. Recent/pinned shortcuts import once, but old WebView drafts are not automatically imported; paste them into their matching worktrees after upgrading. The old data is not deleted.
 
-Drag the divider beside **Branches** to resize the sidebar. Double-click the divider to reset its width, or focus it and use the arrow keys. Close the sidebar with its **×** button and reopen it from the toolbar. Git Graph remembers the sidebar width and visibility per repository. Use the moon/sun switch to toggle Dark/Light. The language menu switches between English and Tiếng Việt and remembers your choice. Branches, cached origin branches and tags can each collapse without changing the graph. Toolbar icons include tooltips and keyboard-accessible labels.
+Drag the divider beside **Branches** to resize the sidebar. Double-click the divider to reset its width, or focus it and use the arrow keys. Hide or reopen the sidebar from the toolbar. Git Graph remembers the sidebar width and visibility per repository. Use the moon/sun switch to toggle Dark/Light. The language menu switches between English and Tiếng Việt and remembers your choice. Branches, cached origin branches and tags can each collapse without changing the graph. Toolbar icons include tooltips and keyboard-accessible labels.
 
 1. **Open Repository…** takes a local Git folder. Reopen or pin it under **Recent Repositories**; the app restores the previous graph view where the references still exist.
-2. Use **Graph branch** and its search to browse a branch. **All branches** is the default, and **Include origin** adds the remote-tracking refs already on disk. Nothing fetches automatically. **Load older commits** extends the view when more history is available.
-3. Click a commit to expand its details and changed files directly below the row. Click a file to open its diff in a dialog. Use **Side by side** to switch from the unified view, and **Esc** to return to the graph.
+2. Use **Find branch/tag** and the branch sidebar to browse a branch. **All branches** is the default, and **Include origin** adds the remote-tracking refs already on disk. Nothing fetches automatically. **Load older commits** extends the view when more history is available.
+3. Click a commit to expand its hash, author, parents, message and changed files directly below the row. Copy the commit hash from the details; use Find commits (Ctrl/Command+F) with author/date filters to search loaded history. Click a file to open its diff in a dialog. Use **Side by side** to switch from the unified view, and **Esc** to return to the graph.
 4. Expand **Working Changes** just above the commit list to inspect staged, unstaged, untracked, and conflicted files. It shows the current local checkout even when the graph is filtered to a different branch. Inspect the diff, then stage or unstage a file, hunk or selected lines. Line selection is limited to supported text patches; binary, new/deleted or special files use whole-file actions where safe. Resolve conflicts with Git or your editor.
 5. **Commit staged changes** commits the reviewed index only. It does not stage other edits or push, and normal commit hooks are respected. Refresh Working Changes if another tool modifies the repository.
-6. **Compare** shows commits unique to either branch and file changes from the merge base. Working and comparison diffs also support **Unified**, **Side by side**, and **Full width**.
+6. **Compare** shows commits unique to either branch and file changes from the merge base. Diffs support **Unified** and **Side by side** in a full-width viewer.
 
 ### Sync and branch management
 
@@ -61,14 +61,16 @@ Drag the divider beside **Branches** to resize the sidebar. Double-click the div
 
 After fetching, **Preview cleanup** selects candidates merged into the chosen base whose previously tracked origin branch disappeared. Select the branches and explicitly confirm. The app checks the preview again and excludes branches checked out in a worktree. Do not run concurrent Git mutations in another app while using these actions.
 
-**Manage branches** creates, renames, or safely deletes a branch locally or on the configured origin. Origin rename requires atomic push support; protected branches may reject changes. Network actions are explicit, and the app sends no telemetry.
+Create a branch from a selected commit locally or on the configured origin. **Manage selected branch** renames or safely deletes an origin branch; individual local rename/delete are deliberately not offered. Reviewed stale-local cleanup remains available. Origin rename requires atomic push support; protected branches may reject changes. Network actions are explicit, and the app sends no telemetry.
 
 ## Screenshot
 
-![Git Graph showing commit details and changed files expanded below the selected row](docs/demo/desktop-preview.webp)
+![Native GPUI migration preview showing Git history](docs/demo/gpui-history.png)
+
+![Native GPUI migration preview showing working diff](docs/demo/gpui-working-diff.png)
 
 ## Development
 
 [Build from source and run tests](docs/development.md) · [Performance report](docs/performance.md)
 
-[Desktop design](docs/superpowers/specs/2026-12-17-desktop-design.md)
+[Native cutover design](docs/superpowers/specs/2026-12-28-gpui-kit-cutover.md)

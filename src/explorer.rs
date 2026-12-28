@@ -217,6 +217,24 @@ impl Explorer {
         self.draft_key.as_deref()
     }
 
+    pub(crate) fn origin_branch_for_edit(&self, index: usize) -> Result<(&str, &ObjectId), Error> {
+        let invalid = || Error::InvalidRef("select a loaded origin branch".into());
+        let reference = self.history.refs.get(index).ok_or_else(invalid)?;
+        if reference.kind != RefKind::Remote {
+            return Err(invalid());
+        }
+        let name = reference
+            .name
+            .strip_prefix(b"refs/remotes/origin/")
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .ok_or_else(invalid)?;
+        let display_name = safe_line(name, 4096);
+        if display_name != name {
+            return Err(invalid());
+        }
+        Ok((name, &reference.target))
+    }
+
     pub fn contains_commit(&self, id: &str) -> bool {
         self.commit(id).is_ok()
     }

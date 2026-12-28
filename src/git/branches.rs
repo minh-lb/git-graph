@@ -47,6 +47,64 @@ pub fn apply(
     new_name: Option<&str>,
     commit: Option<&str>,
 ) -> Result<(), Error> {
+    apply_intent(
+        runner,
+        repository,
+        BranchIntent {
+            target,
+            action,
+            name,
+            new_name,
+            commit,
+            expected: None,
+        },
+    )
+}
+
+pub(crate) fn apply_reviewed_origin(
+    runner: &GitRunner,
+    repository: &Path,
+    action: BranchAction,
+    name: &str,
+    new_name: Option<&str>,
+    expected: &ObjectId,
+) -> Result<(), Error> {
+    apply_intent(
+        runner,
+        repository,
+        BranchIntent {
+            target: BranchTarget::Origin,
+            action,
+            name,
+            new_name,
+            commit: None,
+            expected: Some(expected),
+        },
+    )
+}
+
+struct BranchIntent<'a> {
+    target: BranchTarget,
+    action: BranchAction,
+    name: &'a str,
+    new_name: Option<&'a str>,
+    commit: Option<&'a str>,
+    expected: Option<&'a ObjectId>,
+}
+
+fn apply_intent(
+    runner: &GitRunner,
+    repository: &Path,
+    intent: BranchIntent<'_>,
+) -> Result<(), Error> {
+    let BranchIntent {
+        target,
+        action,
+        name,
+        new_name,
+        commit,
+        expected,
+    } = intent;
     let repo = discover(runner, repository, &Cancellation::default())?;
     let reference = validate(runner, repository, name)?;
     let change = match (action, new_name, commit) {
@@ -80,7 +138,9 @@ pub fn apply(
                 })
             }
         }
-        BranchTarget::Origin => origin(runner, repository, &repo, name, &reference, change),
+        BranchTarget::Origin => origin(
+            runner, repository, &repo, name, &reference, change, expected,
+        ),
     }
 }
 
@@ -267,6 +327,10 @@ fn safe_host(authority: &str, ssh: bool) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-:[]".contains(&b))
 }
 
+fn branch_changed() -> Error {
+    Error::InvalidRef("branch moved since it was reviewed; refresh the history first".into())
+}
+
 fn origin(
     runner: &GitRunner,
     repository: &Path,
@@ -274,6 +338,7 @@ fn origin(
     name: &str,
     reference: &str,
     change: Change<'_>,
+    expected: Option<&ObjectId>,
 ) -> Result<(), Error> {
     let origin = endpoint(runner, repository)?;
     let scratch = Scratch::create()?;
@@ -339,6 +404,9 @@ fn origin(
     };
     let url = origin.endpoint.as_str();
     let old = probe(reference)?;
+    if expected.is_some_and(|expected| old.as_ref() != Some(expected)) {
+        return Err(branch_changed());
+    }
 
     match change {
         Change::Create(id) => {

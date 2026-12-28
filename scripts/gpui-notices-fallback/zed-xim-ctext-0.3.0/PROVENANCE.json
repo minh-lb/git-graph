@@ -1,0 +1,10 @@
+{
+  "crate": "https://static.crates.io/crates/zed-xim-ctext/zed-xim-ctext-0.3.0.crate",
+  "crate_sha256": "b072c7a07c47f1c1867d654ae92de34089343f8f59627c083a8e9313fdebeb93",
+  "files": {
+    "1-LICENSE": {
+      "sha256": "efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e",
+      "source": "https://github.com/Riey/xim-rs@79288e8e39c58620da46eb2be632b304e81b05bb/LICENSE"
+    }
+  }
+}

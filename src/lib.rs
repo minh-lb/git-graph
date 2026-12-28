@@ -1,3 +1,4 @@
+pub mod desktop;
 mod display;
 pub mod domain;
 pub mod error;

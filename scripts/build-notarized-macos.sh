@@ -1,41 +1,31 @@
 #!/usr/bin/env bash
-# Run on a clean macOS CI runner with Github Actions release secrets.
+# Called only on an authorized macOS CI signing ref. Never fall back to ad-hoc signing.
 set -euo pipefail
+binary=${1:?pass the built native executable}
+out=${2:?pass output directory}
 for key in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_P8; do
-  if [[ -z "${!key:-}" ]]; then
-    printf 'Missing notarization secret: %s\n' "$key" >&2
-    exit 1
-  fi
+    if [[ -z "${!key:-}" ]]; then
+        printf 'Missing notarization secret: %s\n' "$key" >&2; exit 1
+    fi
 done
-if [[ "$APPLE_SIGNING_IDENTITY" != "Developer ID Application: "* ]]; then
-  echo "Expected the Developer ID Application signing identity." >&2
-  exit 1
-fi
+[[ "$APPLE_SIGNING_IDENTITY" == 'Developer ID Application: '* ]] || { echo 'Expected a Developer ID Application identity.' >&2; exit 1; }
 umask 077
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/git-graph-notary.XXXXXX")
-trap 'rm -rf -- "$work"' EXIT
-export APPLE_API_KEY_PATH="$work/notary.p8"
-printf '%s\n' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY_PATH"
-unset APPLE_API_KEY_P8
-
-npm run desktop -- build --ci --bundles dmg -- --locked
-shopt -s nullglob
-images=(src-tauri/target/release/bundle/dmg/*.dmg)
-[[ "${#images[@]}" == 1 ]] || { echo "Expected one DMG." >&2; exit 1; }
-image=${images[0]}
-codesign --verify --strict "$image"
-codesign -dv --verbose=4 "$image" 2>&1 | grep -q '^Authority=Developer ID Application:'
-# Tauri signs the DMG and notarizes the app. Submit and staple the actual
-# distributed DMG as well; no release can proceed on rejection/timeout.
-xcrun notarytool submit "$image" --key "$APPLE_API_KEY_PATH" \
-  --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" \
-  --wait --timeout 15m --output-format json > "$work/result.json"
-python3 - "$work/result.json" <<'PY'
-import json, sys
-with open(sys.argv[1]) as file:
-    result = json.load(file)
-if result.get("status") != "Accepted":
-    sys.exit(f"Apple notarization did not accept the DMG (submission: {result.get('id')})")
-PY
-xcrun stapler staple "$image"
-xcrun stapler validate "$image"
+export GPUI_SIGNING_KEYCHAIN="$work/signing.keychain-db" GPUI_NOTARY_KEY_PATH="$work/notary.p8"
+cleanup() {
+    security delete-keychain "$GPUI_SIGNING_KEYCHAIN" >/dev/null 2>&1 || true
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+keychain_password=$(openssl rand -hex 24)
+printf '%s' "$APPLE_CERTIFICATE" | base64 -D > "$work/certificate.p12"
+printf '%s\n' "$APPLE_API_KEY_P8" > "$GPUI_NOTARY_KEY_PATH"
+unset APPLE_CERTIFICATE APPLE_API_KEY_P8
+security create-keychain -p "$keychain_password" "$GPUI_SIGNING_KEYCHAIN"
+security set-keychain-settings -lut 7200 "$GPUI_SIGNING_KEYCHAIN"
+security unlock-keychain -p "$keychain_password" "$GPUI_SIGNING_KEYCHAIN"
+security import "$work/certificate.p12" -k "$GPUI_SIGNING_KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$GPUI_SIGNING_KEYCHAIN" >/dev/null
+security find-identity -v -p codesigning "$GPUI_SIGNING_KEYCHAIN" | grep -F "$APPLE_SIGNING_IDENTITY" >/dev/null
+unset APPLE_CERTIFICATE_PASSWORD keychain_password
+bash "$(dirname "$0")/package-gpui.sh" "$binary" "$out" release

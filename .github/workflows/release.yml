@@ -2,9 +2,6 @@ name: Release Git Graph
 
 on:
   push:
-    branches: [main]
-    paths:
-      - .github/releases/v0.4.0.md
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
 
@@ -12,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-release-${{ github.ref_type == 'tag' && github.ref_name || 'v0.4.0' }}
+  group: desktop-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -28,42 +25,18 @@ jobs:
           persist-credentials: false
       - id: version
         shell: bash
-        env:
-          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          tag=v0.4.0
-          target=$(git rev-parse HEAD)
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            tag="$GITHUB_REF_NAME"
-          elif [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BEFORE:.github/releases/v0.4.0.md" 2>/dev/null; then
-            echo "The v0.4.0 release marker already exists. Push a new version tag for later releases."
-            exit 0
-          fi
+          test "$GITHUB_REF_TYPE" = tag
           git merge-base --is-ancestor HEAD origin/main
-          python3 - "$tag" <<'PY'
-          import json, re, sys, tomllib
-          from pathlib import Path
-          tag = sys.argv[1]
-          if not re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", tag):
-              sys.exit(f"Expected a vMAJOR.MINOR.PATCH tag; got {tag!r}")
-          for path, version in (
-              ("src-tauri/tauri.conf.json", json.loads(Path("src-tauri/tauri.conf.json").read_text())["version"]),
-              ("src-tauri/Cargo.toml", tomllib.loads(Path("src-tauri/Cargo.toml").read_text())["package"]["version"]),
-              ("package.json", json.loads(Path("package.json").read_text())["version"]),
-          ):
-              if tag != f"v{version}":
-                  sys.exit(f"{tag} does not match {path} ({version})")
-          PY
-          printf 'tag=%s\ncommit=%s\n' "$tag" "$target" >> "$GITHUB_OUTPUT"
-
+          python3 scripts/release-version.py "$GITHUB_REF_NAME" .
+          printf 'tag=%s\ncommit=%s\n' "$GITHUB_REF_NAME" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
   package:
     needs: version
-    if: needs.version.outputs.tag != ''
-    uses: ./.github/workflows/package.yml
+    uses: ./.github/workflows/package-gpui.yml
     with:
       release_artifacts: true
-      notarize_macos: ${{ github.ref_type == 'tag' && vars.MACOS_NOTARIZATION == 'true' }}
+      notarize_macos: ${{ vars.MACOS_NOTARIZATION == 'true' }}
     secrets:
       APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
       APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -71,26 +44,24 @@ jobs:
       APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
       APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
       APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-
   publish:
     needs: [version, package]
-    if: ${{ !cancelled() && needs.version.result == 'success' && needs.version.outputs.tag != '' && needs.package.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       actions: read
       contents: write
-      pull-requests: read
     env:
       TAG: ${{ needs.version.outputs.tag }}
       TARGET_COMMIT: ${{ needs.version.outputs.commit }}
-      MACOS_NOTARIZED: ${{ github.ref_type == 'tag' && vars.MACOS_NOTARIZATION == 'true' }}
+      MACOS_NOTARIZED: ${{ vars.MACOS_NOTARIZATION == 'true' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: git-graph-desktop-*
+          pattern: git-graph-native-*
           path: installers
       - name: Check all four installers and write SHA-256 sums
         shell: bash
@@ -101,7 +72,7 @@ jobs:
           collect() {
             local runner="$1" extension="$2" suffix="$3"
             local -a files
-            mapfile -d '' -t files < <(find "git-graph-desktop-$runner" -type f -name "*.$extension" -print0)
+            mapfile -d '' -t files < <(find "git-graph-native-$runner" -type f -name "*.$extension" -print0)
             [[ "${#files[@]}" == 1 ]] || { echo "Expected one $extension from $runner" >&2; return 1; }
             test -s "${files[0]}"
             mv -- "${files[0]}" "git-graph-$version-$suffix.$extension"
@@ -115,31 +86,46 @@ jobs:
           for asset in "${assets[@]}"; do test -s "$asset"; done
           sha256sum "${assets[@]}" > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
-      - name: Publish all installers together
+      - name: Verify draft assets then publish the preview
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$TARGET_COMMIT"
+          check_remote_tag() {
+            local refs actual
+            refs=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+            actual=$(printf '%s\n' "$refs" | awk '$2 ~ /\^\{\}$/ { peeled=$1 } $2 !~ /\^\{\}$/ { direct=$1 } END {print (peeled ? peeled : direct)}')
+            test "$actual" = "$TARGET_COMMIT"
+          }
+          check_remote_tag
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to overwrite.' >&2; exit 1
+          fi
           notes=".github/releases/$TAG.md"
           if [[ ! -f "$notes" ]]; then
             notes="$RUNNER_TEMP/release-notes.md"
-            cat > "$notes" <<'NOTES'
-          Desktop installers for Ubuntu and macOS (Intel and Apple Silicon). Choose the file for your operating system and CPU. Install Git 2.43 or newer first.
-
-          NOTES
-            if [[ "$MACOS_NOTARIZED" == "true" ]]; then
-              printf '\n**macOS:** The installers are signed with Developer ID and notarized.\n' >> "$notes"
-            else
-              printf '\n**macOS preview:** The DMGs are ad-hoc signed and not notarized. Gatekeeper may block the app.\n' >> "$notes"
-            fi
+            printf '%s\n' 'Native GPUI Kit desktop installers for Ubuntu 22.04+ and macOS 15+ (Intel and Apple Silicon). Install Git 2.43 or newer first.' > "$notes"
+          else
+            cp "$notes" "$RUNNER_TEMP/release-notes.md"
+            notes="$RUNNER_TEMP/release-notes.md"
           fi
-          tag_args=(--target "$TARGET_COMMIT")
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            tag_args+=(--verify-tag)
+          if [[ "$MACOS_NOTARIZED" == true ]]; then
+            printf '\n**macOS:** Developer ID signed and notarized.\n' >> "$notes"
+          else
+            printf '\n**macOS preview:** Ad-hoc signed, not notarized. Gatekeeper may block the app.\n' >> "$notes"
           fi
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${tag_args[@]}" \
-            --title "Git Graph $TAG" --notes-file "$notes" --prerelease \
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
+            --title "Git Graph $TAG (GPUI Kit)" --notes-file "$notes" \
             installers/*.deb installers/*.dmg installers/SHA256SUMS.txt
+          # Verify the actual uploaded bytes before making them public.
+          mkdir "$RUNNER_TEMP/release-verify"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release-verify"
+          cmp installers/SHA256SUMS.txt "$RUNNER_TEMP/release-verify/SHA256SUMS.txt"
+          (cd "$RUNNER_TEMP/release-verify" && sha256sum --check SHA256SUMS.txt)
+          test "$(find "$RUNNER_TEMP/release-verify" -type f | wc -l)" -eq 5
+          check_remote_tag
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url \
             --jq 'if (.isDraft == false) and (.assets | length == 5) then .url else error("Release is incomplete") end'

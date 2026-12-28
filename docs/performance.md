@@ -1,5 +1,7 @@
 # Desktop performance
 
+The Tauri/WebView measurements below are historical. To reproduce the retired browser tests, check out tag `v0.4.0`; the native main no longer contains that test harness. See [GPUI Kit benchmark evidence](gpui-kit-experiment.md) for the later native comparison.
+
 Measured on December 17, 2026 on a Debian 13 x86-64 cloud machine (Git 2.56.1, stable Rust 1.100.1 and Chromium 156). These are local measurements, not release thresholds.
 
 ## History density and UI
@@ -55,3 +57,41 @@ To compare another revision, set `GIT_GRAPH_UI_DIR` to the absolute path to its 
 ## Batched graph strokes
 
 The graph keeps a path per visual style within each row instead of creating an element for every segment. On the synthetic 500-commit/65-branch fixture, wide graph edge paths dropped from **36,159 to 3,431** (about 90.5% fewer); the linear fixture stayed at 501. Two shared-host Chromium runs showed lower wide-render latency after batching, but the absolute p95 varied with CPU load and was not consistently below 300 ms. The node count is the reproducible structural gain; these numbers are not a native-app latency guarantee.
+
+## Comparing native Tauri and GPUI repo opening
+
+The historical GPUI candidate workflow benchmarked the optimized Ubuntu amd64 candidate
+against the published Tauri v0.4.0 installer (checksum pinned in CI). It seeds
+both Recent lists in disposable profiles with the same 514-commit repository,
+65 branch tips and a 500-commit initial history limit. Both apps open an
+identically sized native X11 window under Xvfb with software rendering.
+
+One unmeasured warm-up per app identifies the visible top commit. The timed
+boundary is sending the click on the recent repository through the first
+matching captured pixels of that commit's subject. It includes input
+dispatch, Git, graph layout and presentation, but excludes process startup,
+picker interaction and OCR. The harness alternates app order and reports raw
+samples, p50, p95 and the capture interval around each hit. Artifacts include
+calibration screenshots to check that each marker actually represents the
+same top commit.
+
+This is a warm-filesystem synthetic opening benchmark on one Linux
+architecture. It does not measure scroll, diff latency, GPU hardware,
+macOS, or which layer caused a difference. Treat differences within the
+observed capture interval as unresolved; a shared-runner result is not a
+release threshold.
+
+### First native opening result
+
+Ubuntu 24.04 amd64, Xvfb/software graphics, 10 alternating timed trials
+after one warm-up per app. Git Graph v0.4.0 (Tauri) versus GPUI draft
+`c286de1`:
+
+| Package | p50 | p95 | Median capture gap |
+| --- | ---: | ---: | ---: |
+| Tauri v0.4.0 | 1,050.2 ms | 1,112.1 ms | 36.7 ms |
+| GPUI draft | 169.0 ms | 186.6 ms | 23.0 ms |
+
+[Raw samples and calibrated frames](https://github.com/minh-lb/git-graph/actions/runs/50542446494/artifacts/17331913198).
+Both screenshots show the unique “Wide History Ready” subject. This measures
+opening this fixture, not scrolling, diff latency, or macOS performance.

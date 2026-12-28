@@ -1,6 +1,0 @@
-{
-  "identifier": "main-local-events",
-  "description": "Receive native repository drop notifications on the local app window",
-  "windows": ["main"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
-}

@@ -1,7 +1,8 @@
 # Publishing Git Graph
 
-1. Commit the same app version in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`, regenerate both Cargo locks and the npm lock if their manifests change, and merge into `main`.
-2. From that merged commit, push a version tag, for example `git tag v0.2.1 && git push origin v0.2.1`.
-3. The [release workflow](../.github/workflows/release.yml) rejects mismatched tags or commits outside `main`, builds and verifies all four DEB/DMG packages, and publishes them with SHA-256 checksums. It does not publish if a platform fails.
+1. Update the version in root `Cargo.toml` and `desktop-gpui/Cargo.toml`, regenerate both Cargo locks, and merge the verified change into `main`.
+2. From the intended merged commit, push a version tag (e.g. `git tag v0.5.0 && git push origin v0.5.0`). A normal main push does not publish anything.
+3. The [release workflow](../.github/workflows/release.yml) validates that the tag matches both Rust manifests and is an ancestor of main. It calls [native packaging](../.github/workflows/package-gpui.yml), which builds and checks all four Ubuntu/macOS installers, including the strict third-party notices and upgrade smoke. It refuses publication if any platform or optional signing check fails.
+4. The workflow uploads all four validated installers and SHA256SUMS to a draft, re-downloads and verifies the bytes, then publishes the preview. Existing releases are not overwritten. Review a failed draft before retrying; never replace a release's assets silently.
 
-The initial v0.2.0 release is bootstrapped by the versioned notes file when these workflows first land on `main`. GitHub creates that first tag at publication. Later releases are triggered by pushed version tags, not by notes edits or ordinary pushes. Until Developer ID signing and notarization are configured, releases are marked as previews.
+Ubuntu 22.04+ and macOS 15+ (both Intel and Apple Silicon) are the supported floors. macOS is ad-hoc signed unless `MACOS_NOTARIZATION=true` is explicitly configured and the Developer ID signing path succeeds. See [signing](macos-signing.md).

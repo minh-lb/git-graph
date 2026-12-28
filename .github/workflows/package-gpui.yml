@@ -1,0 +1,224 @@
+name: Package native Git Graph
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      notarize_macos:
+        description: Verify signed and notarized DMGs without publishing (main only)
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      release_artifacts:
+        description: Upload validated installers for the tag release workflow
+        type: boolean
+        default: false
+      notarize_macos:
+        description: Use Developer ID and require notarization
+        type: boolean
+        default: false
+    secrets:
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_SIGNING_IDENTITY:
+        required: false
+      APPLE_API_KEY:
+        required: false
+      APPLE_API_ISSUER:
+        required: false
+      APPLE_API_KEY_P8:
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ inputs.release_artifacts && 'release-package' || 'native-package' }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    name: Candidate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-15-intel, macos-15]
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev libasound2-dev libfontconfig1-dev libfreetype6-dev libssl-dev libvulkan-dev libwayland-dev libx11-dev libxcb-render-util0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev libdbus-1-dev
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable build --release --locked --manifest-path desktop-gpui/Cargo.toml
+      - name: Test notice collection and fail-closed checks
+        run: python3 scripts/test-gpui-notices.py
+      - name: Require authorized refs for distribution or signing
+        shell: bash
+        env:
+          RELEASE_ARTIFACTS: ${{ inputs.release_artifacts }}
+          NOTARIZE: ${{ inputs.notarize_macos }}
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_ARTIFACTS" == true && "$GITHUB_REF_TYPE" != tag ]]; then
+            echo "Release artifacts require a version tag." >&2; exit 1
+          fi
+          if [[ "$NOTARIZE" == true && "$RELEASE_ARTIFACTS" != true && ! ( "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ) ]]; then
+            echo "Signed builds require a main dispatch or tag release." >&2; exit 1
+          fi
+      - name: Build installer with release package identity
+        if: runner.os != 'macOS' || !inputs.notarize_macos
+        shell: bash
+        run: bash scripts/package-gpui.sh desktop-gpui/target/release/git-graph-gpui gpui-candidates release
+      - name: Sign and notarize native macOS installer
+        if: runner.os == 'macOS' && inputs.notarize_macos
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: bash scripts/build-notarized-macos.sh desktop-gpui/target/release/git-graph-gpui gpui-candidates
+      - name: Upgrade the previous .deb and launch the installed executable
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg=$(find "$PWD/gpui-candidates" -type f -name '*.deb' -print -quit)
+          test -n "$pkg"
+          test "$(dpkg-deb -f "$pkg" Architecture)" = "$(dpkg --print-architecture)"
+          test "$(dpkg-deb -f "$pkg" Package)" = git-graph
+          getconf GNU_LIBC_VERSION
+          dpkg-deb -f "$pkg" Depends
+          git --version
+          arch=$(dpkg --print-architecture)
+          case "$arch" in
+            amd64) checksum=e462e0fdaa4b60c85b2232a52bf042539aa3197c3208c1b4de97ac115fc15931 ;;
+            arm64) checksum=07de43b3aa653005b7916276e7b5e3aaa8ad3a8e925240cb3fd8e9813d803184 ;;
+            *) exit 1 ;;
+          esac
+          legacy="git-graph-0.4.0-ubuntu-$arch.deb"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$legacy" "https://github.com/minh-lb/git-graph/releases/download/v0.4.0/$legacy"
+          printf '%s  %s\n' "$checksum" "$RUNNER_TEMP/$legacy" | sha256sum -c -
+          sudo apt-get install -y --no-install-recommends "$RUNNER_TEMP/$legacy"
+          test -x /usr/bin/git-graph-desktop
+          # Install the new native version using the same package identity.
+          sudo apt-get install -y --reinstall --no-install-recommends "$pkg" xvfb xauth xdotool imagemagick x11-utils
+          test ! -e /usr/bin/git-graph-desktop
+          test -s /usr/share/doc/git-graph/third-party/INDEX.txt
+          cmp /usr/bin/git-graph-gpui desktop-gpui/target/release/git-graph-gpui
+          xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh /usr/bin/git-graph-gpui gpui-candidate-installed.png
+      - name: Review, stage, and commit changes in the installed Ubuntu app
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
+          xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' \
+            bash scripts/smoke-gpui-linux.sh /usr/bin/git-graph-gpui gpui-candidate-review.png light review
+      - name: Restore selected commit and viewport in the installed Ubuntu app
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' \
+            bash scripts/smoke-gpui-linux.sh /usr/bin/git-graph-gpui gpui-candidate-resume.png light resume
+      - name: Render the installed Ubuntu app on Wayland
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get install -y --no-install-recommends weston mesa-vulkan-drivers
+          xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' \
+            bash scripts/smoke-gpui-wayland.sh /usr/bin/git-graph-gpui gpui-candidate-wayland.png
+      - name: Record the minimum macOS version of the previous installer
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            arm64)
+              asset=git-graph-0.4.0-macos-apple-silicon.dmg
+              checksum=b01a10790b752e18730897991091e431f290c38177f93f7f4ee96f7b75129a3b
+              ;;
+            x86_64)
+              asset=git-graph-0.4.0-macos-intel.dmg
+              checksum=debb7f73b8d77f723dc592f988a8c9d9eb0a264d6e27b9188262097d0e0962d3
+              ;;
+            *) exit 1 ;;
+          esac
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$asset" "https://github.com/minh-lb/git-graph/releases/download/v0.4.0/$asset"
+          printf '%s  %s\n' "$checksum" "$RUNNER_TEMP/$asset" | shasum -a 256 -c -
+          mount=$(mktemp -d "$RUNNER_TEMP/tauri-dmg.XXXXXX")
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$RUNNER_TEMP/$asset"
+          trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
+          contents="$mount/Git Graph.app/Contents"
+          plist="$contents/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = 'io.github.minh-lb.git-graph'
+          if minimum=$(plutil -extract LSMinimumSystemVersion raw "$plist" 2>/dev/null); then
+            printf 'v0.4.0 app declared macOS minimum: %s\n' "$minimum"
+          else
+            echo 'v0.4.0 app did not declare LSMinimumSystemVersion'
+          fi
+          executable=$(plutil -extract CFBundleExecutable raw "$plist")
+          xcrun vtool -show-build "$contents/MacOS/$executable"
+          printf 'GPUI_PREVIOUS_DMG=%s\n' "$RUNNER_TEMP/$asset" >>"$GITHUB_ENV"
+      - name: Replace the previous macOS app and verify repository scope
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg=$(find "$PWD/gpui-candidates" -type f -name '*.dmg' -print -quit)
+          test -n "$pkg"
+          GPUI_TEST_SCREENSHOT=gpui-candidate-installed.png GPUI_APP_NAME='Git Graph' GPUI_BUNDLE_ID='io.github.minh-lb.git-graph' \
+            bash scripts/smoke-gpui-macos.sh "$pkg" "${GPUI_PREVIOUS_DMG:?missing verified previous DMG}"
+      - name: Check stock macOS GUI automation capabilities
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cat >"${RUNNER_TEMP}/gpui-gui-preflight.swift" <<'SWIFT'
+          import CoreGraphics
+          print("Synthetic input authorized: \(CGPreflightPostEventAccess())")
+          print("Screen capture authorized: \(CGPreflightScreenCaptureAccess())")
+          SWIFT
+          xcrun swiftc "${RUNNER_TEMP}/gpui-gui-preflight.swift" -o "${RUNNER_TEMP}/gpui-gui-preflight"
+          "${RUNNER_TEMP}/gpui-gui-preflight"
+      # Public PRs still build and install packages, but keep binary distribution
+      # out of this workflow. Capture evidence is from disposable fixtures only.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ inputs.release_artifacts || github.event.repository.private == true }}
+        with:
+          name: git-graph-native-${{ matrix.os }}
+          path: gpui-candidates/
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gpui-candidate-evidence-${{ matrix.os }}
+          path: |
+            gpui-candidate-installed.png
+            gpui-candidate-review*.png
+            gpui-candidate-wayland.png
+            gpui-candidate-resume*.png
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure() && runner.os == 'Linux'
+        with:
+          name: gpui-startup-diagnostic-${{ matrix.os }}
+          path: |
+            gpui-candidate-*.png
+            gpui-candidate-*-diagnostic.log
+          if-no-files-found: ignore
+          retention-days: 3

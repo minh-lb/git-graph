@@ -1,0 +1,14 @@
+{
+  "crate": "https://static.crates.io/crates/lyon_geom/lyon_geom-1.0.20.crate",
+  "crate_sha256": "d82dd26aa4dc0b5b70b9115de59824842bcb43cf4a28e1b1e6d0ad148c93f93e",
+  "files": {
+    "2-LICENSE-APACHE": {
+      "sha256": "216486f29671a4262efe32af6d84a75bef398127f8c5f369b5c8305983887a06",
+      "source": "https://github.com/nical/lyon@db98d26a1a90076a7a894262dcb51117eef643c8/LICENSE-APACHE"
+    },
+    "2-LICENSE-MIT": {
+      "sha256": "80f275e90d799911ed3830a7f242a2ef5a4ade2092fe0aa07bfb2d2cf2f2b95e",
+      "source": "https://github.com/nical/lyon@db98d26a1a90076a7a894262dcb51117eef643c8/LICENSE-MIT"
+    }
+  }
+}

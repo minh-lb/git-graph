@@ -1,0 +1,10 @@
+{
+  "crate": "https://static.crates.io/crates/gpui-kit/gpui-kit-1.0.0.crate",
+  "crate_sha256": "2b2797e88b77e930850d93578ae78d0d650e77a0a586bb05e0b8a275aeb9ab31",
+  "files": {
+    "1-LICENSE-APACHE": {
+      "sha256": "d1b0449e5478c574ba4f686c2656df7fe77d66821a61f8b6ed3378a58ed9a811",
+      "source": "https://github.com/longbridge/gpui-kit@9c586e3a6ee147841a75aed97a33dcc8f47a870f/LICENSE-APACHE"
+    }
+  }
+}
