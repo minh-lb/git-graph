@@ -13,9 +13,13 @@ on:
   workflow_call:
     inputs:
       release_artifacts:
-        description: Upload validated installers for the tag release workflow
+        description: Upload validated installers for the gated release workflow
         type: boolean
         default: false
+      release_tag:
+        description: Exact version validated by the release workflow
+        type: string
+        default: ''
       notarize_macos:
         description: Use Developer ID and require notarization
         type: boolean
@@ -69,11 +73,20 @@ jobs:
         shell: bash
         env:
           RELEASE_ARTIFACTS: ${{ inputs.release_artifacts }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
           NOTARIZE: ${{ inputs.notarize_macos }}
         run: |
           set -euo pipefail
-          if [[ "$RELEASE_ARTIFACTS" == true && "$GITHUB_REF_TYPE" != tag ]]; then
-            echo "Release artifacts require a version tag." >&2; exit 1
+          if [[ "$RELEASE_ARTIFACTS" == true ]]; then
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              test "$RELEASE_TAG" = "$GITHUB_REF_NAME"
+            else
+              test "$GITHUB_EVENT_NAME" = push
+              test "$GITHUB_REF" = refs/heads/main
+              test "$RELEASE_TAG" = v0.5.0
+              test "$(cat .github/releases/v0.5.0.publish)" = "$RELEASE_TAG"
+            fi
+            # The caller validated both manifests at this same checked-out SHA.
           fi
           if [[ "$NOTARIZE" == true && "$RELEASE_ARTIFACTS" != true && ! ( "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ) ]]; then
             echo "Signed builds require a main dispatch or tag release." >&2; exit 1
