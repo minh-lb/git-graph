@@ -93,6 +93,13 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$TARGET_COMMIT"
+          check_remote_tag() {
+            local refs actual
+            refs=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+            actual=$(printf '%s\n' "$refs" | awk '$2 ~ /\^\{\}$/ { peeled=$1 } $2 !~ /\^\{\}$/ { direct=$1 } END {print (peeled ? peeled : direct)}')
+            test "$actual" = "$TARGET_COMMIT"
+          }
+          check_remote_tag
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo 'Release already exists; refusing to overwrite.' >&2; exit 1
           fi
@@ -118,6 +125,7 @@ jobs:
           cmp installers/SHA256SUMS.txt "$RUNNER_TEMP/release-verify/SHA256SUMS.txt"
           (cd "$RUNNER_TEMP/release-verify" && sha256sum --check SHA256SUMS.txt)
           test "$(find "$RUNNER_TEMP/release-verify" -type f | wc -l)" -eq 5
+          check_remote_tag
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url \
             --jq 'if (.isDraft == false) and (.assets | length == 5) then .url else error("Release is incomplete") end'

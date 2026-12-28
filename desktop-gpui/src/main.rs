@@ -1340,75 +1340,87 @@ impl Render for Desktop {
                         commit.subject.clone()
                     };
                     let row_focus = row_focus_handle.clone();
-                    item =
-                        item.cursor_pointer()
-                            .hover(|row| row.bg(rgb(palette.panel)))
-                            .aria_expanded(active)
-                            .when(active, |row| row.bg(rgb(palette.selection)))
-                            .when(
-                                !active
-                                    && view.search.as_ref().is_some_and(|panel| {
-                                        panel.hits.binary_search(&index).is_ok()
-                                    }),
-                                |row| row.text_color(rgb(palette.accent)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .overflow_hidden()
-                                    .children(tags)
-                                    .when(refs.is_some_and(|refs| refs.len() > 3), |subject| {
-                                        subject.child(
-                                            Tag::secondary()
-                                                .small()
-                                                .child(format!("+{}", refs.unwrap().len() - 3)),
-                                        )
-                                    })
-                                    .child(div().flex_1().min_w_0().truncate().child(subject)),
-                            )
-                            .child(
-                                div()
-                                    .w(px(110.0))
-                                    .flex_none()
-                                    .truncate()
-                                    .text_color(rgb(palette.muted))
-                                    .child(commit.author.clone()),
-                            )
-                            .child(
-                                div()
-                                    .w(px(110.0))
-                                    .flex_none()
-                                    .text_color(rgb(palette.muted))
-                                    .child(commit.date.clone()),
-                            )
-                            .child(
-                                div()
-                                    .w(px(80.))
-                                    .flex_none()
-                                    .text_color(rgb(palette.muted))
-                                    .child(commit.id.chars().take(8).collect::<String>()),
-                            )
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                row_focus.focus(window, cx);
-                                if view.busy {
-                                    return;
-                                }
-                                if view
-                                    .selected
+                    item = item
+                        .cursor_pointer()
+                        .hover(|row| row.bg(rgb(palette.panel)))
+                        .aria_expanded(active)
+                        .when(active, |row| row.bg(rgb(palette.selection)))
+                        .when(
+                            !active
+                                && view
+                                    .search
                                     .as_ref()
-                                    .is_some_and(|(selected, _)| selected == &id)
-                                {
-                                    view.selected = None;
-                                    view.patch = None;
-                                    cx.notify();
-                                } else {
-                                    view.load_commit(load_from.clone(), id.clone(), cx);
-                                }
-                            }));
+                                    .is_some_and(|panel| panel.hits.binary_search(&index).is_ok()),
+                            |row| row.text_color(rgb(palette.accent)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .overflow_hidden()
+                                .when(refs.is_some_and(|refs| !refs.is_empty()), |message| {
+                                    message.child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .overflow_hidden()
+                                            .max_w(gpui::relative(0.45))
+                                            .children(tags)
+                                            .when(
+                                                refs.is_some_and(|refs| refs.len() > 3),
+                                                |badges| {
+                                                    badges.child(Tag::secondary().small().child(
+                                                        format!("+{}", refs.unwrap().len() - 3),
+                                                    ))
+                                                },
+                                            ),
+                                    )
+                                })
+                                .child(div().flex_1().min_w_0().truncate().child(subject)),
+                        )
+                        .child(
+                            div()
+                                .w(px(110.0))
+                                .flex_none()
+                                .truncate()
+                                .text_color(rgb(palette.muted))
+                                .child(commit.author.clone()),
+                        )
+                        .child(
+                            div()
+                                .w(px(110.0))
+                                .flex_none()
+                                .text_color(rgb(palette.muted))
+                                .child(commit.date.clone()),
+                        )
+                        .child(
+                            div()
+                                .w(px(80.))
+                                .flex_none()
+                                .text_color(rgb(palette.muted))
+                                .child(commit.id.chars().take(8).collect::<String>()),
+                        )
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            row_focus.focus(window, cx);
+                            if view.busy {
+                                return;
+                            }
+                            if view
+                                .selected
+                                .as_ref()
+                                .is_some_and(|(selected, _)| selected == &id)
+                            {
+                                view.selected = None;
+                                view.patch = None;
+                                cx.notify();
+                            } else {
+                                view.load_commit(load_from.clone(), id.clone(), cx);
+                            }
+                        }));
                     if let Some((id, detail)) = view.selected.as_ref().filter(|_| active) {
                         return div()
                             .flex()

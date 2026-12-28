@@ -753,30 +753,36 @@ mod tests {
 
     #[test]
     fn desktop_checks_the_resolved_git_executable_not_the_package_database() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
-        let executable = dir.path().join("git");
-        let runner = GitRunner { executable };
-        let set_version = |version| {
-            std::fs::write(
-                &runner.executable,
-                format!("#!/bin/sh\nprintf 'git version {version}\\n'\n"),
-            )
-            .unwrap();
-            std::fs::set_permissions(&runner.executable, std::fs::Permissions::from_mode(0o700))
+        // Let a separate shell write and close the test executable. If the
+        // multithreaded test process opens it for writing, another test can
+        // fork while the fd is open; the child briefly holds the inode and
+        // exec returns ETXTBSY even after the writer has closed its own fd.
+        let runner = |version: &str| {
+            let executable = dir.path().join(format!("git-{version}"));
+            let status = Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    r#"printf '%s' "$2" > "$1" && chmod 700 "$1""#,
+                    "git-fixture",
+                ])
+                .arg(&executable)
+                .arg(format!("#!/bin/sh\nprintf 'git version {version}\\n'\n"))
+                .status()
                 .unwrap();
+            assert!(status.success());
+            GitRunner { executable }
         };
-        set_version("2.34.1");
         assert!(matches!(
-            runner.require_supported_version(dir.path()),
+            runner("2.34.1").require_supported_version(dir.path()),
             Err(Error::UnsupportedGit {
                 major: 2,
                 minor: 34
             })
         ));
-        set_version("2.43.0");
-        runner.require_supported_version(dir.path()).unwrap();
+        runner("2.43.0")
+            .require_supported_version(dir.path())
+            .unwrap();
     }
 
     #[test]
