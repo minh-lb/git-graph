@@ -394,6 +394,7 @@ impl Locale {
             "Refresh Working Changes" => "Tải lại thay đổi chưa commit",
             "Refresh history" => "Tải lại lịch sử",
             "Rename" => "Đổi tên",
+            "Rename branch" => "Đổi tên nhánh",
             "Resize branch sidebar" => "Đổi độ rộng danh sách nhánh",
             "Resolve and save the file in your editor. Stage it using Git, then refresh here. Use Git or another tool for deleted or non-text files." => {
                 "Sửa xung đột và lưu tệp trong trình soạn thảo. Dùng Git để stage rồi tải lại ở đây. Với tệp đã xóa hoặc không phải văn bản, dùng Git hoặc công cụ khác."

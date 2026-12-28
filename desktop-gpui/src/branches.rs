@@ -281,8 +281,8 @@ impl Desktop {
                         .child(format!("Manage origin branch · {name}"))
                         .child(div().w(gpui::px(220.0)).child(Input::new(input)))
                         .child(
-                            button("branch-rename", self.workspace.locale.text("Rename")).on_click(
-                                cx.listener(|view, _, _, cx| {
+                            button("branch-rename", self.workspace.locale.text("Rename branch"))
+                                .on_click(cx.listener(|view, _, _, cx| {
                                     if view.busy {
                                         return;
                                     }
@@ -293,8 +293,7 @@ impl Desktop {
                                         *confirm = Some(Change::Rename(name));
                                         cx.notify();
                                     }
-                                }),
-                            ),
+                                })),
                         )
                         .child(
                             button("branch-delete", self.workspace.locale.text("Delete…"))

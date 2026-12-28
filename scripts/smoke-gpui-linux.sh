@@ -249,7 +249,7 @@ PYTHON
     click_text "Find branch/tag"
     xdotool type --clearmodifiers 'missing-ref'
     wait_text "No matching refs" >/dev/null || fail "Ref search did not show its empty state."
-    wait_text "Fixture commit 12" >/dev/null || fail "Typing a ref query changed the visible graph."
+    wait_text "Fixture commit 4" >/dev/null || fail "Typing a ref query changed the selected visible commit."
     xdotool key Escape
     click_text "Find branch/tag"
     xdotool type --clearmodifiers 'TOPIC'
@@ -358,7 +358,7 @@ PYTHON
     click_text "Manage selected branch"
     click_text "New branch name"
     xdotool type --clearmodifiers 'ui-renamed'
-    click_text "Rename"
+    click_text "Rename branch"
     click_text "Confirm branch change"
     check_ref "$origin" refs/heads/ui-renamed present
     check_ref "$origin" refs/heads/ui-remote absent

@@ -105,6 +105,7 @@ struct Desktop {
     _save_on_quit: Option<gpui::Subscription>,
     history_horizontal: gpui::ScrollHandle,
     history_detail_row: Option<usize>,
+    reveal_selection: bool,
     search: Option<search_panel::SearchPanel>,
     ref_search: Option<branches::RefSearch>,
     working: Option<Arc<WorkingTree>>,
@@ -160,6 +161,7 @@ impl Desktop {
                     self.history_scroll = None;
                     self.history_horizontal = gpui::ScrollHandle::new();
                     self.history_detail_row = None;
+                    self.reveal_selection = false;
                     self.pending_position = None;
                     self.search = None;
                     self.ref_search = None;
@@ -184,6 +186,7 @@ impl Desktop {
             }
             Ok(Loaded::OpenedRepository(..)) => unreachable!("opening normalized above"),
             Ok(Loaded::Commit(id, detail)) => {
+                self.reveal_selection = true;
                 self.selected = Some((id, detail));
                 self.patch = None;
             }
@@ -1296,6 +1299,34 @@ impl Render for Desktop {
             state.remeasure_items(index..index + 1);
         }
         self.history_detail_row = detail_row;
+        if std::mem::take(&mut self.reveal_selection)
+            && let Some(index) = detail_row
+        {
+            // The selected item grows only after GPUI measures the expanded
+            // details. Reveal it once that new height is known, not while
+            // the list still uses the old 28 px row hint.
+            let state = state.clone();
+            let selected = self.selected.as_ref().map(|(id, _)| id.clone());
+            let repository = repo.clone();
+            cx.on_next_frame(window, move |view, _, cx| {
+                if view
+                    .repository
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &repository))
+                    && view.selected.as_ref().map(|(id, _)| id) == selected.as_ref()
+                {
+                    state.scroll_to_reveal_item(index);
+                    cx.notify();
+                }
+            });
+        }
+        let history_width = (window.viewport_size().width
+            - if self.workspace.sidebar.visible {
+                px(f32::from(sidebar_width) + 6.)
+            } else {
+                px(0.)
+            })
+        .max(px(history_layout::history_min_width(width)));
         let history_focus = self
             .history_focus
             .get_or_insert_with(|| cx.focus_handle())
@@ -1314,6 +1345,7 @@ impl Render for Desktop {
                 let row = &repo.view.rows[index];
                 let mut item = div()
                     .id(("row", index))
+                    .w(history_width)
                     .h(px(28.0))
                     .flex()
                     .items_center()
@@ -1394,6 +1426,8 @@ impl Render for Desktop {
                             div()
                                 .w(px(110.0))
                                 .flex_none()
+                                .whitespace_nowrap()
+                                .truncate()
                                 .text_color(rgb(palette.muted))
                                 .child(commit.date.clone()),
                         )
@@ -1401,6 +1435,8 @@ impl Render for Desktop {
                             div()
                                 .w(px(80.))
                                 .flex_none()
+                                .whitespace_nowrap()
+                                .truncate()
                                 .text_color(rgb(palette.muted))
                                 .child(commit.id.chars().take(8).collect::<String>()),
                         )
@@ -1423,6 +1459,7 @@ impl Render for Desktop {
                         }));
                     if let Some((id, detail)) = view.selected.as_ref().filter(|_| active) {
                         return div()
+                            .w(history_width)
                             .flex()
                             .flex_col()
                             .child(item)
@@ -1439,8 +1476,8 @@ impl Render for Desktop {
                 item.into_any_element()
             }),
         )
-        .w_full()
-        .min_w(px(history_layout::history_min_width(width)))
+        .w(history_width)
+        .flex_none()
         .h_full();
         let mut history = div()
             .flex_1()
@@ -1554,6 +1591,7 @@ impl Desktop {
         let palette = self.workspace.theme.palette();
         let mut body = div()
             .id(("details", index))
+            .w_full()
             .max_h(px(240.0))
             .overflow_y_scroll()
             .p_2()
