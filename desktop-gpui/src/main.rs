@@ -1433,8 +1433,9 @@ impl Render for Desktop {
                         )
                         .child(
                             div()
-                                .w(px(80.))
+                                .w(px(92.))
                                 .flex_none()
+                                .text_sm()
                                 .whitespace_nowrap()
                                 .truncate()
                                 .text_color(rgb(palette.muted))
@@ -1596,7 +1597,8 @@ impl Desktop {
             .overflow_y_scroll()
             .p_2()
             .bg(rgb(palette.panel));
-        if let Some(commit) = repo.view.commits.iter().find(|commit| commit.id == id) {
+        let commit = repo.view.commits.iter().find(|commit| commit.id == id);
+        if let Some(commit) = commit {
             let copied_id = commit.id.clone();
             body = body
                 .child(
@@ -1626,74 +1628,36 @@ impl Desktop {
                 .child(format!(
                     "{} · {} · {}",
                     commit.author, commit.email, commit.authored
-                ))
-                .child(if commit.parents.is_empty() {
-                    self.workspace.locale.text("Root commit").to_owned()
-                } else {
-                    format!(
-                        "{}: {}",
-                        self.workspace.locale.text("Parents"),
-                        commit
-                            .parents
-                            .iter()
-                            .map(|id| id.chars().take(8).collect::<String>())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                })
-                .when(commit.authored != commit.committed, |body| {
-                    body.child(format!(
-                        "{}: {}",
-                        self.workspace.locale.text("Committed"),
-                        commit.committed
-                    ))
-                })
-                .child(
-                    div().text_color(rgb(palette.muted)).child(
-                        repo.view
-                            .refs
-                            .iter()
-                            .filter(|reference| reference.target == id)
-                            .map(|reference| reference.name.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" · "),
-                    ),
-                );
+                ));
         }
-        body = body
-            .when_some(detail.base.as_ref(), |body, base| {
-                body.child(format!(
-                    "{}: {}",
-                    self.workspace.locale.text("Compared with parent"),
-                    base
-                ))
-            })
-            .child(detail.message.clone())
-            .child(
-                div().flex().gap_2().children(
-                    [
-                        (
-                            "new-local-branch",
-                            "New local branch…",
-                            git_graph::git::branches::BranchTarget::Local,
-                        ),
-                        (
-                            "new-origin-branch",
-                            "New origin branch…",
-                            git_graph::git::branches::BranchTarget::Origin,
-                        ),
-                    ]
-                    .into_iter()
-                    .map(|(element, label, target)| {
-                        let id = id.to_owned();
-                        button(element, self.workspace.locale.text(label)).on_click(cx.listener(
-                            move |view, _, window, cx| {
-                                view.create_branch_form(id.clone(), target, window, cx);
-                            },
-                        ))
-                    }),
-                ),
-            );
+        // Keep the changed files and branch actions near the top of the
+        // inline panel. Long messages, merge-parent lists and ref labels
+        // remain available below, without burying the primary diff action.
+        body = body.child(
+            div().flex().gap_2().children(
+                [
+                    (
+                        "new-local-branch",
+                        "New local branch…",
+                        git_graph::git::branches::BranchTarget::Local,
+                    ),
+                    (
+                        "new-origin-branch",
+                        "New origin branch…",
+                        git_graph::git::branches::BranchTarget::Origin,
+                    ),
+                ]
+                .into_iter()
+                .map(|(element, label, target)| {
+                    let id = id.to_owned();
+                    button(element, self.workspace.locale.text(label)).on_click(cx.listener(
+                        move |view, _, window, cx| {
+                            view.create_branch_form(id.clone(), target, window, cx);
+                        },
+                    ))
+                }),
+            ),
+        );
         if let Some(error) = &detail.files_error {
             body = body.child(error.clone());
         }
@@ -1717,6 +1681,58 @@ impl Desktop {
                     }),
                 ),
             );
+        }
+        if let Some(commit) = commit {
+            let mut ancestry = if commit.parents.is_empty() {
+                self.workspace.locale.text("Root commit").to_owned()
+            } else {
+                format!(
+                    "{}: {}",
+                    self.workspace.locale.text("Parents"),
+                    commit
+                        .parents
+                        .iter()
+                        .map(|id| id.chars().take(8).collect::<String>())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            if let Some(base) = &detail.base {
+                ancestry.push_str(&format!(
+                    " · {}: {}",
+                    self.workspace.locale.text("Compared with parent"),
+                    base.chars().take(8).collect::<String>()
+                ));
+            }
+            body = body.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(palette.muted))
+                    .child(ancestry),
+            );
+            if commit.authored != commit.committed {
+                body = body.child(div().text_sm().child(format!(
+                    "{}: {}",
+                    self.workspace.locale.text("Committed"),
+                    commit.committed
+                )));
+            }
+            let refs = repo
+                .view
+                .refs
+                .iter()
+                .filter(|reference| reference.target == id)
+                .map(|reference| reference.name.as_str())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            if !refs.is_empty() {
+                body = body.child(div().text_sm().text_color(rgb(palette.muted)).child(refs));
+            }
+        }
+        if !detail.message.trim().is_empty()
+            && commit.is_none_or(|commit| detail.message.trim() != commit.subject.trim())
+        {
+            body = body.child(detail.message.clone());
         }
         body
     }

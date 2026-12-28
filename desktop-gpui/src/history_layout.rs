@@ -31,7 +31,8 @@ pub fn keyboard_row(rows: &[usize], current: Option<usize>, key: &str) -> Option
 
 pub fn history_min_width(graph_width: f32) -> f32 {
     // Graph routing is never compressed; keep room for the subject and metadata.
-    graph_width + 510.0
+    // Keep a readable subject even with ref badges, date, author and hash.
+    graph_width + 650.0
 }
 
 /// Signed horizontal/vertical directions of an isolated two-way bend.
@@ -86,7 +87,7 @@ mod tests {
 
     #[test]
     fn keeps_the_subject_column_available_with_many_lanes() {
-        assert_eq!(history_min_width(22.0), 532.0);
-        assert_eq!(history_min_width(918.0), 1428.0);
+        assert_eq!(history_min_width(22.0), 672.0);
+        assert_eq!(history_min_width(918.0), 1568.0);
     }
 }

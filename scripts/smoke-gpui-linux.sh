@@ -384,8 +384,26 @@ PYTHON
     git -C "$repo" rev-parse HEAD | cmp - "$work/head-before" || fail "Branch workflow moved the checkout."
     git -C "$repo" diff --quiet || fail "Branch workflow changed working files."
     git -C "$repo" diff --cached --quiet || fail "Branch workflow changed the index."
+    wait_text "Ready" >/dev/null || fail "Cleanup refresh not complete."
     import -window "$window" "${screenshot%.png}-operations.png"
     echo "Native UI created local/origin branches, reviewed rename/delete, fetched and cleaned a stale local branch without changing the checkout."
+
+    click_text "Compare branches"
+    click_text "Find branch/tag"
+    xdotool type --clearmodifiers 'topic'
+    xdotool key Return
+    wait_text "Select another branch" >/dev/null || fail "Comparison base was not selected."
+    # The ref input keeps focus after selecting a comparison base.
+    xdotool key ctrl+a
+    xdotool type --clearmodifiers 'ui-local'
+    xdotool key Return
+    wait_text "Merge base" >/dev/null || fail "Comparison result did not open."
+    click_text "history.txt"
+    wait_text "Fixture change 12" >/dev/null || fail "Comparison diff did not show the target change."
+    cp "$frame" "${screenshot%.png}-comparison.png"
+    xdotool key Escape
+    wait_text "Merge base" >/dev/null || fail "Comparison diff did not close."
+    echo "Native UI compared two local branches and rendered their changed-file diff."
 }
 
 review_conflict() {
