@@ -66,7 +66,7 @@ Ubuntu 22.04 (amd64/arm64) and macOS 15 (Intel/Apple Silicon) installers.
 The Ubuntu build runner matches the existing Tauri package floor; the
 separate benchmark runs on Ubuntu 24.04 against the previous Tauri installer. A passing benchmark does not qualify the older runtime; its own
 install-and-render check must also pass.
-Pull-request and main-push candidate jobs do not publish an installer. An explicit valid version tag invokes the native package workflow through the release workflow. A successful
+Pull-request and main-push candidate jobs do not publish an installer. An explicit valid version tag invokes the native package workflow through the release workflow. The reviewed one-time v0.5.0 marker is the sole main-push release exception. A successful
 Ubuntu job installs the package, opens a disposable repository under Xvfb,
 and exercises commit search, branch filtering, diff modes, staging an
 individual line, and committing without including the unstaged edit.

@@ -2,6 +2,9 @@ name: Release Git Graph
 
 on:
   push:
+    branches: [main]
+    paths:
+      - .github/releases/v0.5.0.publish
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
 
@@ -9,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-release-${{ github.ref }}
+  group: desktop-release-${{ github.ref_type == 'tag' && github.ref_name || 'v0.5.0' }}
   cancel-in-progress: false
 
 jobs:
@@ -25,17 +28,36 @@ jobs:
           persist-credentials: false
       - id: version
         shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          test "$GITHUB_REF_TYPE" = tag
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            # Explicit, one-time release request introduced through a PR to main.
+            test "$GITHUB_EVENT_NAME" = push
+            test "$GITHUB_REF" = refs/heads/main
+            [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]]
+            git cat-file -e "$BEFORE^{commit}"
+            marker=.github/releases/v0.5.0.publish
+            if git cat-file -e "$BEFORE:$marker" 2>/dev/null; then
+              echo "Release request already exists; skipping."
+              exit 0
+            fi
+            test "$(cat "$marker")" = v0.5.0
+            tag=v0.5.0
+          fi
           git merge-base --is-ancestor HEAD origin/main
-          python3 scripts/release-version.py "$GITHUB_REF_NAME" .
-          printf 'tag=%s\ncommit=%s\n' "$GITHUB_REF_NAME" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          python3 scripts/release-version.py "$tag" .
+          printf 'tag=%s\ncommit=%s\n' "$tag" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
   package:
     needs: version
+    if: needs.version.outputs.tag != ''
     uses: ./.github/workflows/package-gpui.yml
     with:
       release_artifacts: true
+      release_tag: ${{ needs.version.outputs.tag }}
       notarize_macos: ${{ vars.MACOS_NOTARIZATION == 'true' }}
     secrets:
       APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -46,6 +68,7 @@ jobs:
       APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
   publish:
     needs: [version, package]
+    if: needs.version.outputs.tag != ''
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -92,17 +115,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$TARGET_COMMIT"
-          check_remote_tag() {
+          test "$(git rev-parse HEAD)" = "$TARGET_COMMIT"
+          git merge-base --is-ancestor "$TARGET_COMMIT" origin/main
+          python3 scripts/release-version.py "$TAG" .
+          remote_tag_commit() {
             local refs actual
-            refs=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+            refs=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}") || return
             actual=$(printf '%s\n' "$refs" | awk '$2 ~ /\^\{\}$/ { peeled=$1 } $2 !~ /\^\{\}$/ { direct=$1 } END {print (peeled ? peeled : direct)}')
+            printf '%s\n' "$actual"
+          }
+          check_remote_tag() {
+            local actual
+            actual=$(remote_tag_commit) || return
             test "$actual" = "$TARGET_COMMIT"
           }
-          check_remote_tag
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo 'Release already exists; refusing to overwrite.' >&2; exit 1
           fi
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            test "$GITHUB_EVENT_NAME" = push
+            test "$GITHUB_REF" = refs/heads/main
+            test "$TAG" = v0.5.0
+            test "$(cat .github/releases/v0.5.0.publish)" = "$TAG"
+            # Mint the tag only after all installers and checksums are validated.
+            existing=$(remote_tag_commit)
+            if [[ -z "$existing" ]]; then
+              gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+                -f "ref=refs/tags/$TAG" -f "sha=$TARGET_COMMIT"
+            fi
+          fi
+          check_remote_tag
           notes=".github/releases/$TAG.md"
           if [[ ! -f "$notes" ]]; then
             notes="$RUNNER_TEMP/release-notes.md"
