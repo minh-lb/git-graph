@@ -1,6 +1,7 @@
 /target/
-/src-tauri/target/
 /desktop-gpui/target/
-/node_modules/
+/gpui-candidates/
+/gpui-benchmark/
+/kit-benchmark/
 /test-results/
-/src-tauri/gen/
+__pycache__/

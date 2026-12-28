@@ -1,35 +1,51 @@
-name: Package GPUI candidates
+name: Package native Git Graph
 
 on:
   pull_request:
-    paths:
-      - .github/workflows/package-gpui.yml
-      - desktop-gpui/**
-      - scripts/package-gpui.sh
-      - scripts/gpui-notices.py
-      - scripts/test-gpui-notices.py
-      - scripts/gpui-notices-fallback/**
-      - scripts/bench-native-linux.py
-      - scripts/gpui-smoke-find.py
-      - scripts/smoke-gpui-linux.sh
-      - scripts/smoke-gpui-macos.sh
-      - scripts/smoke-gpui-wayland.sh
-      - src/**
-      - Cargo.*
-      - src-tauri/icons/**
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      notarize_macos:
+        description: Verify signed and notarized DMGs without publishing (main only)
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      release_artifacts:
+        description: Upload validated installers for the tag release workflow
+        type: boolean
+        default: false
+      notarize_macos:
+        description: Use Developer ID and require notarization
+        type: boolean
+        default: false
+    secrets:
+      APPLE_CERTIFICATE:
+        required: false
+      APPLE_CERTIFICATE_PASSWORD:
+        required: false
+      APPLE_SIGNING_IDENTITY:
+        required: false
+      APPLE_API_KEY:
+        required: false
+      APPLE_API_ISSUER:
+        required: false
+      APPLE_API_KEY_P8:
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: gpui-candidates-${{ github.ref }}
+  group: ${{ inputs.release_artifacts && 'release-package' || 'native-package' }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   candidate:
     name: Candidate (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 55
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
@@ -49,20 +65,34 @@ jobs:
       - run: cargo +stable build --release --locked --manifest-path desktop-gpui/Cargo.toml
       - name: Test notice collection and fail-closed checks
         run: python3 scripts/test-gpui-notices.py
+      - name: Require authorized refs for distribution or signing
+        shell: bash
+        env:
+          RELEASE_ARTIFACTS: ${{ inputs.release_artifacts }}
+          NOTARIZE: ${{ inputs.notarize_macos }}
+        run: |
+          set -euo pipefail
+          if [[ "$RELEASE_ARTIFACTS" == true && "$GITHUB_REF_TYPE" != tag ]]; then
+            echo "Release artifacts require a version tag." >&2; exit 1
+          fi
+          if [[ "$NOTARIZE" == true && "$RELEASE_ARTIFACTS" != true && ! ( "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ) ]]; then
+            echo "Signed builds require a main dispatch or tag release." >&2; exit 1
+          fi
       - name: Build installer with release package identity
+        if: runner.os != 'macOS' || !inputs.notarize_macos
         shell: bash
         run: bash scripts/package-gpui.sh desktop-gpui/target/release/git-graph-gpui gpui-candidates release
-      - name: Build coinstallable package for Tauri comparison
-        if: github.event.repository.private == true && runner.os == 'Linux' && runner.arch == 'X64'
+      - name: Sign and notarize native macOS installer
+        if: runner.os == 'macOS' && inputs.notarize_macos
         shell: bash
-        run: bash scripts/package-gpui.sh desktop-gpui/target/release/git-graph-gpui gpui-baseline-candidates
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: github.event.repository.private == true && runner.os == 'Linux' && runner.arch == 'X64'
-        with:
-          name: gpui-compiled-ubuntu-22.04-amd64
-          path: gpui-baseline-candidates/*.deb
-          if-no-files-found: error
-          retention-days: 3
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: bash scripts/build-notarized-macos.sh desktop-gpui/target/release/git-graph-gpui gpui-candidates
       - name: Upgrade the previous .deb and launch the installed executable
         if: runner.os == 'Linux'
         shell: bash
@@ -86,7 +116,7 @@ jobs:
           printf '%s  %s\n' "$checksum" "$RUNNER_TEMP/$legacy" | sha256sum -c -
           sudo apt-get install -y --no-install-recommends "$RUNNER_TEMP/$legacy"
           test -x /usr/bin/git-graph-desktop
-          # Same version in PR CI: force the normal package replacement path.
+          # Install the new native version using the same package identity.
           sudo apt-get install -y --reinstall --no-install-recommends "$pkg" xvfb xauth xdotool imagemagick x11-utils
           test ! -e /usr/bin/git-graph-desktop
           test -s /usr/share/doc/git-graph/third-party/INDEX.txt
@@ -167,9 +197,9 @@ jobs:
       # Public PRs still build and install packages, but keep binary distribution
       # out of this workflow. Capture evidence is from disposable fixtures only.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: github.event.repository.private == true
+        if: ${{ inputs.release_artifacts || github.event.repository.private == true }}
         with:
-          name: gpui-candidate-${{ matrix.os }}
+          name: git-graph-native-${{ matrix.os }}
           path: gpui-candidates/
           if-no-files-found: error
           retention-days: 3
@@ -191,49 +221,4 @@ jobs:
             gpui-candidate-*.png
             gpui-candidate-*-diagnostic.log
           if-no-files-found: ignore
-          retention-days: 3
-
-  benchmark:
-    name: Native open benchmark (Ubuntu amd64)
-    needs: candidate
-    # Check the identical Jammy-built .deb on Noble even if the older runtime
-    # fails to paint. The candidate job remains the independent release gate.
-    if: ${{ !cancelled() && github.event.repository.private == true }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: gpui-compiled-ubuntu-22.04-amd64
-          path: gpui-benchmark-packages
-      - name: Install the verified Tauri and GPUI packages
-        shell: bash
-        run: |
-          set -euo pipefail
-          pkg=git-graph-0.4.0-ubuntu-amd64.deb
-          curl -fsSL --retry 3 -o "$pkg" "https://github.com/minh-lb/git-graph/releases/download/v0.4.0/$pkg"
-          printf 'e462e0fdaa4b60c85b2232a52bf042539aa3197c3208c1b4de97ac115fc15931  %s\n' "$pkg" | sha256sum -c -
-          gpui=$(find "$PWD/gpui-benchmark-packages" -type f -name '*.deb' -print -quit)
-          test -n "$gpui"
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends "$PWD/$pkg" "$gpui" xvfb xauth xdotool imagemagick x11-utils python3-pil tesseract-ocr tesseract-ocr-eng
-      - name: Open the same Ubuntu 22.04 build on Ubuntu 24.04
-        shell: bash
-        run: |
-          mkdir -p gpui-benchmark
-          xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp -noreset' \
-            bash scripts/smoke-gpui-linux.sh /usr/bin/git-graph-gpui gpui-benchmark/jammy-build-on-noble.png
-      - name: Compare visible native repo opening
-        shell: bash
-        run: |
-          xvfb-run -a -s '-screen 0 1600x880x24 -nolisten tcp -noreset'             /usr/bin/python3 scripts/bench-native-linux.py             --tauri /usr/bin/git-graph-desktop --gpui /usr/bin/git-graph-gpui             --evidence gpui-benchmark --samples 10
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: native-repo-open-benchmark-amd64
-          path: gpui-benchmark/
-          if-no-files-found: warn
           retention-days: 3

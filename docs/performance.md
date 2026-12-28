@@ -1,5 +1,7 @@
 # Desktop performance
 
+The Tauri/WebView measurements below are historical. To reproduce the retired browser tests, check out tag `v0.4.0`; the native main no longer contains that test harness. See [GPUI Kit benchmark evidence](gpui-kit-experiment.md) for the later native comparison.
+
 Measured on December 17, 2026 on a Debian 13 x86-64 cloud machine (Git 2.56.1, stable Rust 1.100.1 and Chromium 156). These are local measurements, not release thresholds.
 
 ## History density and UI
@@ -58,7 +60,7 @@ The graph keeps a path per visual style within each row instead of creating an e
 
 ## Comparing native Tauri and GPUI repo opening
 
-The GPUI candidate workflow benchmarks the optimized Ubuntu amd64 candidate
+The historical GPUI candidate workflow benchmarked the optimized Ubuntu amd64 candidate
 against the published Tauri v0.4.0 installer (checksum pinned in CI). It seeds
 both Recent lists in disposable profiles with the same 514-commit repository,
 65 branch tips and a 500-commit initial history limit. Both apps open an

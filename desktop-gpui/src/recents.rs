@@ -55,6 +55,9 @@ impl Desktop {
     }
 
     pub(super) fn save_workspace(&mut self) {
+        if let Some(repo) = &self.repository {
+            self.workspace.save_sidebar(repo.path(), repo.draft_key());
+        }
         if let Some(path) = &self.workspace_file {
             self.workspace_notice = self
                 .workspace

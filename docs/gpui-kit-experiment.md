@@ -1,4 +1,6 @@
-# GPUI Kit experiment (not a release)
+# GPUI Kit experiment (historical, not a release)
+
+This records the 2026-12-27 experiment before the subsequently authorized native cutover. See [cutover design](superpowers/specs/2026-12-28-gpui-kit-cutover.md).
 
 Goal: evaluate whether reusable GPUI Kit components improve UI development without sacrificing the existing Git Graph workflows or performance. Start from closed PR #41 (`44d0580c`); keep the Tauri main branch and published v0.4.0 unchanged.
 
@@ -33,3 +35,7 @@ Follow the existing native build prerequisites, then `cargo run --locked --manif
 | Post-open process-tree PSS p50 | 555.9 MiB | 196.2 MiB |
 
 Four native verification matrix jobs and the benchmark passed. These results are for the specified fixture and VM only. They do not isolate the effect of Kit versus the earlier non-Kit GPUI branch. The package workflow identified missing license files in published dependency crates, and the follow-up provides exact upstream license notices with crate checksums and source commit provenance; public package uploads remain disabled. The release identity gate remains strict.
+
+### Repeat trial
+
+[Run 52114321123](https://github.com/minh-lb/git-graph/actions/runs/52114321123), [raw evidence](https://github.com/minh-lb/git-graph/actions/runs/52114321123/artifacts/17978133347), experiment head `acdac01`: 10 alternating samples, Tauri p50/p95 885.2/932.8 ms vs Kit 170.3/179.5 ms; startup through OCR 2207.8/944.9 ms; PSS 553.3/190.7 MiB. Native CI 5/5 and package 4/4 passed. These are experimental head results; do not attribute all improvement to Kit or extrapolate to macOS hardware or scroll/diff latency.

@@ -57,6 +57,16 @@ git -C "$repo" branch topic HEAD~4
 git -C "$repo" tag v0.0.1 HEAD~8
 if [[ $journey == review ]]; then
     printf 'Stage candidate alpha\nLeave candidate beta\n' >>"$repo/history.txt"
+elif [[ $journey == workflows ]]; then
+    origin="$work/origin.git"
+    git init --quiet --bare -b main "$origin"
+    git -C "$repo" remote add origin "$origin"
+    git -C "$repo" push --quiet -u origin main
+    git -C "$repo" branch gone
+    git -C "$repo" push --quiet -u origin gone
+    git -C "$origin" update-ref -d refs/heads/gone
+    git -C "$origin" update-ref refs/heads/fetch-fixture "$(git -C "$repo" rev-parse HEAD)"
+    git -C "$repo" rev-parse HEAD >"$work/head-before"
 elif [[ $journey == conflict ]]; then
     printf 'Common base\n' >"$repo/conflict-note.txt"
     git -C "$repo" add conflict-note.txt
@@ -148,6 +158,9 @@ review_working_changes() {
     click_text "history.txt"
     wait_text "Stage candidate alpha" >/dev/null || fail "Unified diff did not show the added line."
     cp "$frame" "$prefix-unified.png"
+    click_text "Select hunk"
+    wait_text "Stage selected 2" >/dev/null || fail "Selecting a hunk did not select both changed lines."
+    click_text "Select hunk"
     click_text "Stage candidate alpha"
     click_text "Side by side"
     wait_text "Stage selected 1" >/dev/null || fail "Switching modes lost the selected line."
@@ -181,6 +194,12 @@ PYTHON
 
     click_text "Find commits"
     wait_text "Loaded commits" >/dev/null || fail "The toolbar search button did not open the search panel."
+    click_text "Filters"
+    click_text "Name or email"
+    xdotool type --clearmodifiers 'no-such-author'
+    wait_text "No matches in loaded commits" >/dev/null || fail "Author filter did not exclude unmatched commits."
+    xdotool key ctrl+a BackSpace
+    wait_text "Loaded commits" >/dev/null || fail "Clearing author filter did not reset search."
     xdotool key Escape
     xdotool key ctrl+f
     wait_text "Loaded commits" >/dev/null || fail "Ctrl+F did not open native commit search."
@@ -292,6 +311,81 @@ PYTHON
     git -C "$repo" diff --cached --quiet || fail "The index still contains staged changes."
     import -window "$window" "${screenshot%.png}-commit.png"
     echo "GPUI saved a draft and committed only the staged line while preserving the unstaged edit."
+}
+
+review_branch_workflows() {
+    timeout 5 xdotool windowfocus --sync "$window"
+    local until
+    check_ref() {
+        local path=$1 ref=$2 expected=$3 until=$((SECONDS + 20))
+        while true; do
+            if git -C "$path" show-ref --verify --quiet "$ref"; then
+                [[ $expected == present ]] && break
+            else
+                [[ $expected == absent ]] && break
+            fi
+            (( SECONDS < until )) || fail "Expected $ref to be $expected."
+            sleep 0.2
+        done
+    }
+    click_text "Fixture commit 12"
+    click_text "New local branch"
+    click_text "New branch name"
+    xdotool type --clearmodifiers 'ui-local'
+    click_text "Create branch"
+    check_ref "$repo" refs/heads/ui-local present
+    wait_text "Ready" >/dev/null || fail "Local branch refresh not complete."
+    click_text "Fixture commit 12"
+    click_text "New origin branch"
+    click_text "New branch name"
+    xdotool type --clearmodifiers 'ui-remote'
+    click_text "Create branch"
+    check_ref "$origin" refs/heads/ui-remote present
+    wait_text "Ready" >/dev/null || fail "Origin branch refresh not complete."
+    click_text "Include origin"
+    until=$((SECONDS + 15))
+    while ! python3 - "$workspace" <<'PYTHON'
+import json, sys
+assert json.load(open(sys.argv[1]))["recent"][0]["origin"] is True
+PYTHON
+    do
+        (( SECONDS < until )) || fail "Origin switch did not persist."
+        sleep 0.2
+    done
+    click_text "Find branch/tag"
+    xdotool type --clearmodifiers 'origin/ui-remote'
+    xdotool key Return
+    click_text "Manage selected branch"
+    click_text "New branch name"
+    xdotool type --clearmodifiers 'ui-renamed'
+    click_text "Rename"
+    click_text "Confirm branch change"
+    check_ref "$origin" refs/heads/ui-renamed present
+    check_ref "$origin" refs/heads/ui-remote absent
+    wait_text "Ready" >/dev/null || fail "Rename refresh not complete."
+    click_text "Find branch/tag"
+    xdotool type --clearmodifiers 'origin/ui-renamed'
+    xdotool key Return
+    click_text "Manage selected branch"
+    click_text "Delete"
+    click_text "Confirm branch change"
+    check_ref "$origin" refs/heads/ui-renamed absent
+    wait_text "Ready" >/dev/null || fail "Delete refresh not complete."
+    click_text "All branches"
+    wait_text "Ready" >/dev/null || fail "All branches refresh not complete."
+    click_text "Fetch origin"
+    check_ref "$repo" refs/remotes/origin/fetch-fixture present
+    check_ref "$repo" refs/remotes/origin/gone absent
+    click_text "Preview local cleanup"
+    click_text "origin/gone"
+    click_text "Review selected branches"
+    click_text "Confirm branch deletion"
+    check_ref "$repo" refs/heads/gone absent
+    git -C "$repo" rev-parse HEAD | cmp - "$work/head-before" || fail "Branch workflow moved the checkout."
+    git -C "$repo" diff --quiet || fail "Branch workflow changed working files."
+    git -C "$repo" diff --cached --quiet || fail "Branch workflow changed the index."
+    import -window "$window" "${screenshot%.png}-operations.png"
+    echo "Native UI created local/origin branches, reviewed rename/delete, fetched and cleaned a stale local branch without changing the checkout."
 }
 
 review_conflict() {
@@ -411,6 +505,8 @@ PYTHON
                     review_working_changes
                 elif [[ $journey == resume ]]; then
                     resume_history
+                elif [[ $journey == workflows ]]; then
+                    review_branch_workflows
                 elif [[ $journey == conflict ]]; then
                     review_conflict
                 elif [[ $journey == vietnamese ]]; then

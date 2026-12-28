@@ -28,12 +28,17 @@ use gpui::{
     canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 use gpui_kit::component::{
-    Sizable,
+    Disableable, Sizable,
     button::{Button, ButtonVariants},
     input::{InputEvent, Textarea, TextareaState},
+    switch::Switch,
+    tag::Tag,
     theme::{Theme as KitTheme, ThemeMode},
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 
 use workspace::{Locale, RefGroup, Theme};
 
@@ -95,6 +100,7 @@ struct Desktop {
     splitter_focus: Option<gpui::FocusHandle>,
     sidebar_drag: Option<sidebar_resize::SidebarDrag>,
     history_scroll: Option<gpui::ListState>,
+    history_focus: Option<gpui::FocusHandle>,
     pending_position: Option<workspace::HistoryPosition>,
     _save_on_quit: Option<gpui::Subscription>,
     history_horizontal: gpui::ScrollHandle,
@@ -145,6 +151,11 @@ impl Desktop {
                         || previous.draft_key() != repository.draft_key()
                 });
                 self.sync.invalidate(changed_repository);
+                if changed_repository {
+                    self.sidebar_drag = None;
+                    self.workspace
+                        .restore_sidebar(repository.path(), repository.draft_key());
+                }
                 if changed_repository || restored.is_some() {
                     self.history_scroll = None;
                     self.history_horizontal = gpui::ScrollHandle::new();
@@ -159,7 +170,6 @@ impl Desktop {
                 }
                 self.branch_form = None;
                 self.showing_recents = false;
-                self.remember_repository(&repository);
                 self.repository = Some(repository);
                 self.comparison = CompareMode::Off;
                 self.working = None;
@@ -206,6 +216,7 @@ impl Desktop {
             Ok(Loaded::CleanupPreview(preview)) => self.set_cleanup(preview),
             Ok(Loaded::CleanupApplied(outcome)) => self.cleanup_finished(*outcome),
             Ok(Loaded::BranchChanged(history)) => {
+                self.ref_search = None;
                 self.notice = Some("Branch updated.".into());
                 match *history {
                     Ok(repo) => self.repository = Some(Arc::new(repo)),
@@ -253,11 +264,12 @@ impl Desktop {
             }
             Err(error) => self.error = Some(error),
         }
-        if let Some(repo) = &self.repository
+        if let Some(repo) = self.repository.clone()
             && !previous_repository
                 .as_ref()
-                .is_some_and(|old| Arc::ptr_eq(old, repo))
+                .is_some_and(|old| Arc::ptr_eq(old, &repo))
         {
+            self.remember_repository(&repo);
             self.refresh_search(cx);
         }
         cx.notify();
@@ -750,6 +762,29 @@ fn graph(cells: Vec<u8>, width: f32, lanes: [u32; 6]) -> impl IntoElement {
                 }
                 let x = bounds.origin.x + px(8.0 + lane as f32 * 14.0);
                 let color = rgb(lanes[lane % lanes.len()]);
+                if let Some((dx, dy)) = history_layout::rounded_turn(bits) {
+                    // Align with the center of the neighboring 2 px stroke.
+                    let center = point(x + px(1.), middle + px(1.));
+                    let radius = px(4.);
+                    let horizontal = f32::from(dx);
+                    let vertical = f32::from(dy);
+                    let mut path = gpui::PathBuilder::stroke(px(2.));
+                    path.move_to(point(
+                        center.x,
+                        if dy < 0 {
+                            bounds.origin.y
+                        } else {
+                            bounds.origin.y + bounds.size.height
+                        },
+                    ));
+                    path.line_to(point(center.x, center.y + radius * vertical));
+                    path.curve_to(point(center.x + radius * horizontal, center.y), center);
+                    path.line_to(point(center.x + px(7.) * horizontal, center.y));
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, color);
+                    }
+                    continue;
+                }
                 let mut line = |x, y, w, h| {
                     window.paint_quad(fill(
                         Bounds {
@@ -954,7 +989,7 @@ impl Render for Desktop {
                     .child(self.workspace.locale.text(if self.busy {
                         "Loading…"
                     } else {
-                        "GPUI Kit preview"
+                        "Ready"
                     })),
             );
         if self.language_menu {
@@ -1042,24 +1077,22 @@ impl Render for Desktop {
                 })),
             )
             .child(
-                button(
-                    "origin",
-                    self.workspace.locale.text(if repo.view.include_origin {
-                        "Hide origin"
-                    } else {
-                        "Include origin"
-                    }),
-                )
-                .on_click(cx.listener({
-                    let repo = repo.clone();
-                    move |view, _, _, cx| {
+                Switch::new("origin")
+                    .small()
+                    .label(self.workspace.locale.text("Include origin"))
+                    .checked(repo.view.include_origin)
+                    .disabled(self.busy)
+                    .on_change(cx.listener({
                         let repo = repo.clone();
-                        view.work(cx, move |runner| {
-                            repo.origin(runner, !repo.view.include_origin)
-                                .map(|repo| Loaded::Repository(Arc::new(repo)))
-                        });
-                    }
-                })),
+                        move |view, checked: &bool, _, cx| {
+                            let repo = repo.clone();
+                            let checked = *checked;
+                            view.work(cx, move |runner| {
+                                repo.origin(runner, checked)
+                                    .map(|repo| Loaded::Repository(Arc::new(repo)))
+                            });
+                        }
+                    })),
             );
         sidebar = sidebar.child(self.ref_search_control(cx));
         let ref_query = self.ref_query(cx);
@@ -1263,6 +1296,18 @@ impl Render for Desktop {
             state.remeasure_items(index..index + 1);
         }
         self.history_detail_row = detail_row;
+        let history_focus = self
+            .history_focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
+        let row_focus_handle = history_focus.clone();
+        let mut labels = HashMap::<String, Vec<(String, &'static str)>>::new();
+        for reference in &repo.view.refs {
+            labels
+                .entry(reference.target.clone())
+                .or_default()
+                .push((reference.name.clone(), reference.kind));
+        }
         let graph_list = gpui::list(
             state.clone(),
             cx.processor(move |view, index: usize, _, cx| {
@@ -1278,6 +1323,23 @@ impl Render for Desktop {
                     let active = detail_row == Some(index);
                     let id = commit.id.clone();
                     let load_from = repo.clone();
+                    let refs = labels.get(&id);
+                    let tags = refs.into_iter().flatten().take(3).map(|(name, kind)| {
+                        let tag = match *kind {
+                            "branch" => Tag::primary(),
+                            "remote" => Tag::info(),
+                            _ => Tag::secondary(),
+                        };
+                        tag.small()
+                            .max_w(px(105.))
+                            .child(div().truncate().child(name.clone()))
+                    });
+                    let subject = if commit.subject.is_empty() {
+                        view.workspace.locale.text("(no subject)").to_owned()
+                    } else {
+                        commit.subject.clone()
+                    };
+                    let row_focus = row_focus_handle.clone();
                     item =
                         item.cursor_pointer()
                             .hover(|row| row.bg(rgb(palette.panel)))
@@ -1294,8 +1356,19 @@ impl Render for Desktop {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .truncate()
-                                    .child(commit.subject.clone()),
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .overflow_hidden()
+                                    .children(tags)
+                                    .when(refs.is_some_and(|refs| refs.len() > 3), |subject| {
+                                        subject.child(
+                                            Tag::secondary()
+                                                .small()
+                                                .child(format!("+{}", refs.unwrap().len() - 3)),
+                                        )
+                                    })
+                                    .child(div().flex_1().min_w_0().truncate().child(subject)),
                             )
                             .child(
                                 div()
@@ -1312,7 +1385,15 @@ impl Render for Desktop {
                                     .text_color(rgb(palette.muted))
                                     .child(commit.date.clone()),
                             )
-                            .on_click(cx.listener(move |view, _, _, cx| {
+                            .child(
+                                div()
+                                    .w(px(80.))
+                                    .flex_none()
+                                    .text_color(rgb(palette.muted))
+                                    .child(commit.id.chars().take(8).collect::<String>()),
+                            )
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                row_focus.focus(window, cx);
                                 if view.busy {
                                     return;
                                 }
@@ -1360,6 +1441,13 @@ impl Render for Desktop {
             .child(
                 div()
                     .id("history-horizontal")
+                    .track_focus(&history_focus)
+                    .tab_index(0)
+                    .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _, cx| {
+                        if view.keyboard_history(event.keystroke.key.as_str(), cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
@@ -1393,6 +1481,56 @@ impl Render for Desktop {
 }
 
 impl Desktop {
+    fn keyboard_history(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if self.busy || !matches!(key, "up" | "down" | "home" | "end" | "enter" | "space") {
+            return false;
+        }
+        let Some(repo) = self.repository.clone() else {
+            return false;
+        };
+        if matches!(key, "enter" | "space") && self.selected.is_some() {
+            self.selected = None;
+            self.patch = None;
+            cx.notify();
+            return true;
+        }
+        let current = self.selected.as_ref().and_then(|(id, _)| {
+            repo.view.rows.iter().position(|row| {
+                row.commit.is_some_and(|i| {
+                    repo.view
+                        .commits
+                        .get(i)
+                        .is_some_and(|commit| &commit.id == id)
+                })
+            })
+        });
+        let rows: Vec<_> = repo
+            .view
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| row.commit.map(|_| index))
+            .collect();
+        let key = if matches!(key, "enter" | "space") {
+            "home"
+        } else {
+            key
+        };
+        if let Some(index) = history_layout::keyboard_row(&rows, current, key) {
+            let id = repo.view.commits[repo.view.rows[index].commit.expect("commit row")]
+                .id
+                .clone();
+            if let Some(state) = &self.history_scroll {
+                state.scroll_to(gpui::ListOffset {
+                    item_ix: index,
+                    offset_in_item: px(0.),
+                });
+            }
+            self.load_commit(repo, id, cx);
+        }
+        true
+    }
+
     fn commit_details_row(
         &self,
         index: usize,
@@ -1407,7 +1545,79 @@ impl Desktop {
             .max_h(px(240.0))
             .overflow_y_scroll()
             .p_2()
-            .bg(rgb(palette.panel))
+            .bg(rgb(palette.panel));
+        if let Some(commit) = repo.view.commits.iter().find(|commit| commit.id == id) {
+            let copied_id = commit.id.clone();
+            body = body
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_color(rgb(palette.accent))
+                                .child(commit.id.clone()),
+                        )
+                        .child(
+                            toolbar_button(
+                                "copy-commit",
+                                self.workspace.locale.text("Copy commit hash"),
+                            )
+                            .on_click(cx.listener(
+                                move |_, _, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        copied_id.clone(),
+                                    ))
+                                },
+                            )),
+                        ),
+                )
+                .child(format!(
+                    "{} · {} · {}",
+                    commit.author, commit.email, commit.authored
+                ))
+                .child(if commit.parents.is_empty() {
+                    self.workspace.locale.text("Root commit").to_owned()
+                } else {
+                    format!(
+                        "{}: {}",
+                        self.workspace.locale.text("Parents"),
+                        commit
+                            .parents
+                            .iter()
+                            .map(|id| id.chars().take(8).collect::<String>())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                })
+                .when(commit.authored != commit.committed, |body| {
+                    body.child(format!(
+                        "{}: {}",
+                        self.workspace.locale.text("Committed"),
+                        commit.committed
+                    ))
+                })
+                .child(
+                    div().text_color(rgb(palette.muted)).child(
+                        repo.view
+                            .refs
+                            .iter()
+                            .filter(|reference| reference.target == id)
+                            .map(|reference| reference.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" · "),
+                    ),
+                );
+        }
+        body = body
+            .when_some(detail.base.as_ref(), |body, base| {
+                body.child(format!(
+                    "{}: {}",
+                    self.workspace.locale.text("Compared with parent"),
+                    base
+                ))
+            })
             .child(detail.message.clone())
             .child(
                 div().flex().gap_2().children(
@@ -1437,10 +1647,17 @@ impl Desktop {
         if let Some(error) = &detail.files_error {
             body = body.child(error.clone());
         }
+        if detail.files.is_empty() && detail.files_error.is_none() {
+            body = body.child(self.workspace.locale.text("No changed files."));
+        }
         for (index, file) in detail.files.iter().enumerate() {
+            let display = file
+                .old
+                .as_ref()
+                .map_or_else(|| file.path.clone(), |old| format!("{old} → {}", file.path));
             let (repo, id, path) = (repo.clone(), id.to_owned(), file.path.clone());
             body = body.child(
-                button(("file", index), format!("{}  {}", file.status, path)).on_click(
+                button(("file", index), format!("{}  {}", file.status, display)).on_click(
                     cx.listener(move |view, _, _, cx| {
                         let (repo, id, path) = (repo.clone(), id.clone(), path.clone());
                         view.work(cx, move |runner| {

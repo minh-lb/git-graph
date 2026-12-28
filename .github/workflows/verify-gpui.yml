@@ -2,20 +2,8 @@ name: Verify GPUI desktop
 
 on:
   pull_request:
-    paths:
-      - .github/workflows/verify-gpui.yml
-      - desktop-gpui/**
-      - scripts/smoke-gpui-linux.sh
-      - scripts/gpui-smoke-find.py
-      - src/**
-      - tests/desktop_history.rs
-      - tests/working_changes.rs
-      - Cargo.*
   push:
     branches: [main]
-    paths:
-      - .github/workflows/verify-gpui.yml
-      - desktop-gpui/**
 
 permissions:
   contents: read
@@ -55,6 +43,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends xvfb xauth xdotool imagemagick mesa-vulkan-drivers tesseract-ocr tesseract-ocr-eng tesseract-ocr-vie mousepad dbus-x11 x11-utils
           xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh desktop-gpui/target/debug/git-graph-gpui gpui-smoke-dark.png dark
           xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh desktop-gpui/target/debug/git-graph-gpui gpui-smoke-light.png light review
+          xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh desktop-gpui/target/debug/git-graph-gpui gpui-smoke-workflows.png light workflows
           xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' dbus-run-session -- bash scripts/smoke-gpui-linux.sh desktop-gpui/target/debug/git-graph-gpui gpui-smoke-conflict.png light conflict
           xvfb-run -a -s '-screen 0 1366x900x24 -nolisten tcp' bash scripts/smoke-gpui-linux.sh desktop-gpui/target/debug/git-graph-gpui gpui-smoke-vietnamese.png dark vietnamese
       - name: Save native screenshot

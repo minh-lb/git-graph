@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (unreleased)
 
-- Switch between English and Vietnamese without reopening the app.
-- Collapse local branches, origin branches, and tags independently; keep the graph selection unchanged.
-- Use compact toolbar icons with accessible labels, and round bends in graph paths without changing crossings.
+- Replace the Tauri/WebView application and Node.js build with native Rust and GPUI Kit; retain the shared Git engine, desktop launcher, package identity and existing release history.
+- Restore repository-specific sidebar preferences, author/date commit filters, full commit metadata/copy hash, branch labels, rounded graph bends, keyboard history navigation, and hunk selection in addition to file/line staging.
+- Use native installer CI for Ubuntu 22.04+ and macOS 15+ on both architectures; tag-driven publication verifies strict notices, upgrade smoke and uploaded checksums before making a preview public.
+- Keep local branch creation and reviewed cleanup; individual rename/delete operate only on origin. Old recent/pinned shortcuts import once; copy pending v0.4.0 WebView drafts manually before upgrading.
 
 ## 0.4.0
 

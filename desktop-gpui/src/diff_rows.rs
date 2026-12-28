@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -23,6 +25,23 @@ mod tests {
         );
         assert_eq!(rows.lines[7], "+extra");
         assert_eq!(rows.split_measure_index(), Some(4));
+    }
+
+    #[test]
+    fn hunk_selection_toggles_only_valid_raw_changes() {
+        let rows = DiffRows::new(
+            "diff --git a/f b/f\nindex 01..02 100644\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n+new\n@@ -9 +9 @@\n-before\n+after\n",
+        );
+        let selectable = [5, 6, 8, 9].into_iter().collect();
+        let mut selected = [5, 9].into_iter().collect();
+        assert_eq!(rows.hunk_changes(4, &selectable), vec![5, 6]);
+        assert!(rows.toggle_hunk(4, &selectable, &mut selected));
+        assert_eq!(selected, [5, 6, 9].into_iter().collect());
+        assert!(rows.toggle_hunk(4, &selectable, &mut selected));
+        assert_eq!(selected, [9].into_iter().collect());
+        assert!(!rows.toggle_hunk(3, &selectable, &mut selected));
+        assert!(!rows.toggle_hunk(7, &Default::default(), &mut selected));
+        assert_eq!(selected, [9].into_iter().collect());
     }
 
     #[test]
@@ -70,6 +89,43 @@ pub struct DiffRows {
 }
 
 impl DiffRows {
+    pub fn hunk_changes(&self, header: usize, selectable: &BTreeSet<usize>) -> Vec<usize> {
+        if self
+            .lines
+            .get(header)
+            .and_then(|line| hunk_lengths(line))
+            .is_none()
+        {
+            return Vec::new();
+        }
+        let start = header + 1;
+        let end = self.lines[start..]
+            .iter()
+            .position(|line| line.starts_with("@@ ") || line.starts_with("diff --git "))
+            .map_or(self.lines.len(), |offset| start + offset);
+        selectable.range(start..end).copied().collect()
+    }
+
+    pub fn toggle_hunk(
+        &self,
+        header: usize,
+        selectable: &BTreeSet<usize>,
+        selected: &mut BTreeSet<usize>,
+    ) -> bool {
+        let changes = self.hunk_changes(header, selectable);
+        if changes.is_empty() {
+            return false;
+        }
+        if changes.iter().all(|index| selected.contains(index)) {
+            for index in changes {
+                selected.remove(&index);
+            }
+        } else {
+            selected.extend(changes);
+        }
+        true
+    }
+
     pub fn split_measure_index(&self) -> Option<usize> {
         self.split
             .iter()

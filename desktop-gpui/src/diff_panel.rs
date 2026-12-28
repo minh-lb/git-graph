@@ -277,6 +277,44 @@ impl Desktop {
             palette.foreground
         };
         let text = div().text_color(rgb(color)).child(line.clone());
+        if let Some(preview) = &self.working_patch {
+            let changes = preview.rows.hunk_changes(raw, &preview.selectable);
+            if !changes.is_empty() {
+                let selected = changes.iter().all(|index| preview.selected.contains(index));
+                let preview_id = preview.id;
+                return cell
+                    .when(selected, |cell| cell.bg(rgb(palette.selection)))
+                    .child(
+                        div()
+                            .id(("stage-diff-hunk", raw))
+                            .role(gpui::Role::Button)
+                            .aria_label(self.workspace.locale.text("Select hunk"))
+                            .aria_toggled(if selected {
+                                gpui::Toggled::True
+                            } else {
+                                gpui::Toggled::False
+                            })
+                            .cursor_pointer()
+                            .hover(|row| row.opacity(0.8))
+                            .child(format!(
+                                "{} · {line}",
+                                self.workspace.locale.text("Select hunk")
+                            ))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                if let Some(preview) = &mut view.working_patch
+                                    && preview.id == preview_id
+                                    && preview.rows.toggle_hunk(
+                                        raw,
+                                        &preview.selectable,
+                                        &mut preview.selected,
+                                    )
+                                {
+                                    cx.notify();
+                                }
+                            })),
+                    );
+            }
+        }
         if let Some(preview) = &self.working_patch
             && preview.selectable.contains(&raw)
         {

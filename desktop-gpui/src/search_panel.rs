@@ -5,7 +5,12 @@ use std::{collections::HashMap, sync::Arc};
 
 pub struct SearchPanel {
     input: Entity<InputState>,
-    _observer: Subscription,
+    author: Entity<InputState>,
+    from: Entity<InputState>,
+    through: Entity<InputState>,
+    _observers: Vec<Subscription>,
+    show_filters: bool,
+    error: Option<&'static str>,
     pub hits: Vec<usize>,
     empty: bool,
 }
@@ -24,17 +29,31 @@ impl Desktop {
             let input = cx.new(|cx| {
                 InputState::new(window, cx).placeholder(locale.text("Subject, hash, author or ref"))
             });
-            let observer = cx.subscribe(&input, |view, _, event, cx| match event {
-                InputEvent::Change => {
-                    view.refresh_search(cx);
-                    cx.notify();
-                }
-                InputEvent::PressEnter { shift, .. } => view.seek_search(*shift, cx),
-                _ => (),
-            });
+            let author =
+                cx.new(|cx| InputState::new(window, cx).placeholder(locale.text("Name or email")));
+            let from = cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD"));
+            let through = cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD"));
+            let observers = [&input, &author, &from, &through]
+                .into_iter()
+                .map(|field| {
+                    cx.subscribe(field, |view, _, event, cx| match event {
+                        InputEvent::Change => {
+                            view.refresh_search(cx);
+                            cx.notify();
+                        }
+                        InputEvent::PressEnter { shift, .. } => view.seek_search(*shift, cx),
+                        _ => (),
+                    })
+                })
+                .collect();
             SearchPanel {
                 input,
-                _observer: observer,
+                author,
+                from,
+                through,
+                _observers: observers,
+                show_filters: false,
+                error: None,
                 hits: Vec::new(),
                 empty: true,
             }
@@ -48,8 +67,22 @@ impl Desktop {
             return;
         };
         panel.hits.clear();
-        let query = search::normalize(panel.input.read(cx).value().as_ref());
-        panel.empty = query.is_empty();
+        panel.error = None;
+        let filter = search::SearchFilter::new(
+            panel.input.read(cx).value().as_ref(),
+            panel.author.read(cx).value().as_ref(),
+            panel.from.read(cx).value().as_ref(),
+            panel.through.read(cx).value().as_ref(),
+        );
+        let filter = match filter {
+            Ok(filter) => filter,
+            Err(error) => {
+                panel.error = Some(error);
+                panel.empty = false;
+                return;
+            }
+        };
+        panel.empty = filter.is_empty();
         if panel.empty {
             return;
         }
@@ -78,7 +111,13 @@ impl Desktop {
                         .into_iter()
                         .flatten()
                         .copied();
-                    search::contains(fields.into_iter().chain(refs), &query).then_some(row)
+                    filter
+                        .matches(
+                            fields.into_iter().chain(refs),
+                            [commit.author.as_str(), commit.email.as_str()],
+                            &commit.date,
+                        )
+                        .then_some(row)
                 }),
         );
     }
@@ -146,52 +185,104 @@ impl Desktop {
                     }
                 }))
                 .flex()
-                .items_center()
-                .gap_2()
+                .flex_col()
+                .gap_1()
                 .p_2()
                 .bg(rgb(palette.panel))
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .max_w(px(340.0))
-                        .child(Input::new(&panel.input)),
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .max_w(px(340.0))
+                                .child(Input::new(&panel.input)),
+                        )
+                        .child(div().text_color(rgb(palette.muted)).child(if panel.empty {
+                            self.workspace.locale.text("Loaded commits").to_string()
+                        } else {
+                            match panel.hits.len() {
+                                0 => self
+                                    .workspace
+                                    .locale
+                                    .text("No matches in loaded commits")
+                                    .to_string(),
+                                1 => self.workspace.locale.text("1 match").to_string(),
+                                count if self.workspace.locale == super::Locale::Vietnamese => {
+                                    format!("{count} kết quả")
+                                }
+                                count => format!("{count} matches"),
+                            }
+                        }))
+                        .child(
+                            button("previous-hit", "↑")
+                                .aria_label(self.workspace.locale.text("Previous match"))
+                                .when(!allow_seek, |button| button.opacity(0.45))
+                                .on_click(cx.listener(|view, _, _, cx| view.seek_search(true, cx))),
+                        )
+                        .child(
+                            button("next-hit", "↓")
+                                .aria_label(self.workspace.locale.text("Next match"))
+                                .when(!allow_seek, |button| button.opacity(0.45))
+                                .on_click(
+                                    cx.listener(|view, _, _, cx| view.seek_search(false, cx)),
+                                ),
+                        )
+                        .child(
+                            button("search-filters", self.workspace.locale.text("Filters"))
+                                .aria_expanded(panel.show_filters)
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    if let Some(panel) = &mut view.search {
+                                        panel.show_filters = !panel.show_filters;
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                        .child(
+                            button("close-search", "×")
+                                .aria_label(self.workspace.locale.text("Close commit search"))
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.close_search(window, cx);
+                                })),
+                        ),
                 )
-                .child(div().text_color(rgb(palette.muted)).child(if panel.empty {
-                    self.workspace.locale.text("Loaded commits").to_string()
-                } else {
-                    match panel.hits.len() {
-                        0 => self
-                            .workspace
-                            .locale
-                            .text("No matches in loaded commits")
-                            .to_string(),
-                        1 => self.workspace.locale.text("1 match").to_string(),
-                        count if self.workspace.locale == super::Locale::Vietnamese => {
-                            format!("{count} kết quả")
-                        }
-                        count => format!("{count} matches"),
-                    }
-                }))
-                .child(
-                    button("previous-hit", "↑")
-                        .aria_label(self.workspace.locale.text("Previous match"))
-                        .when(!allow_seek, |button| button.opacity(0.45))
-                        .on_click(cx.listener(|view, _, _, cx| view.seek_search(true, cx))),
-                )
-                .child(
-                    button("next-hit", "↓")
-                        .aria_label(self.workspace.locale.text("Next match"))
-                        .when(!allow_seek, |button| button.opacity(0.45))
-                        .on_click(cx.listener(|view, _, _, cx| view.seek_search(false, cx))),
-                )
-                .child(
-                    button("close-search", "×")
-                        .aria_label(self.workspace.locale.text("Close commit search"))
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.close_search(window, cx);
-                        })),
-                ),
+                .when(panel.show_filters, |panel_view| {
+                    panel_view.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(self.workspace.locale.text("Author"))
+                                    .child(Input::new(&panel.author)),
+                            )
+                            .child(
+                                div()
+                                    .w(px(145.))
+                                    .child(self.workspace.locale.text("From"))
+                                    .child(Input::new(&panel.from)),
+                            )
+                            .child(
+                                div()
+                                    .w(px(145.))
+                                    .child(self.workspace.locale.text("Through"))
+                                    .child(Input::new(&panel.through)),
+                            ),
+                    )
+                })
+                .when_some(panel.error, |container, error| {
+                    container.child(
+                        div()
+                            .text_color(rgb(palette.danger))
+                            .child(self.workspace.locale.text(error)),
+                    )
+                }),
         )
     }
 }

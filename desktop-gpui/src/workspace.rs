@@ -27,6 +27,8 @@ pub struct Recent {
     branch: Option<(String, String)>,
     #[serde(default)]
     history: HistoryPosition,
+    #[serde(default)]
+    sidebar: Option<Sidebar>,
 }
 
 impl Recent {
@@ -148,6 +150,7 @@ impl Workspace {
                     origin: false,
                     branch: None,
                     history: HistoryPosition::default(),
+                    sidebar: None,
                 });
             }
         }
@@ -182,6 +185,9 @@ impl Workspace {
             })
             .map(|item| item.history.clone())
             .unwrap_or_default();
+        let sidebar = existing
+            .filter(|item| worktree.is_some() && item.worktree == worktree)
+            .and_then(|item| item.sidebar.clone());
         let entry = Recent {
             path,
             pinned,
@@ -189,6 +195,7 @@ impl Workspace {
             origin,
             branch,
             history,
+            sidebar,
         };
         let first = self.recent.iter().find(|item| item.pinned == pinned);
         if first == Some(&entry) {
@@ -198,6 +205,28 @@ impl Workspace {
         self.recent.insert(0, entry);
         self.limit();
         true
+    }
+
+    pub fn restore_sidebar(&mut self, path: &Path, identity: Option<&str>) {
+        if let Some(saved) = self
+            .find(path)
+            .filter(|entry| identity.is_some() && entry.worktree.as_deref() == identity)
+            .and_then(|entry| entry.sidebar.clone())
+        {
+            self.sidebar = saved;
+        } else if self.recent.iter().any(|entry| entry.sidebar.is_some()) {
+            // Legacy workspaces had one global value; use it only until a
+            // repository-specific preference has first been stored.
+            self.sidebar = Sidebar::default();
+        }
+    }
+
+    pub fn save_sidebar(&mut self, path: &Path, identity: Option<&str>) {
+        if let Some(entry) = self.recent.iter_mut().find(|entry| {
+            identity.is_some() && entry.path == path && entry.worktree.as_deref() == identity
+        }) {
+            entry.sidebar = Some(self.sidebar.clone());
+        }
     }
 
     pub fn save_history(
@@ -311,7 +340,24 @@ impl Locale {
             "Clear ref filter" => "Bỏ lọc nhánh và tag",
             "No matching refs" => "Không tìm thấy nhánh hoặc tag",
             "Forget" => "Bỏ mục này",
-            "GPUI Kit preview" => "Bản thử nghiệm GPUI Kit",
+            "Ready" => "Sẵn sàng",
+            "Select hunk" => "Chọn khối thay đổi",
+            "(no subject)" => "(không tiêu đề)",
+            "Copy commit hash" => "Sao chép mã commit",
+            "Root commit" => "Commit gốc",
+            "Parents" => "Commit cha",
+            "Committed" => "Đã commit",
+            "Compared with parent" => "So sánh với commit cha",
+            "No changed files." => "Không có tệp thay đổi.",
+            "Filters" => "Bộ lọc",
+            "Author" => "Tác giả",
+            "Name or email" => "Tên hoặc email",
+            "From" => "Từ ngày",
+            "Through" => "Đến ngày",
+            "Enter a valid date (YYYY-MM-DD)." => "Nhập ngày hợp lệ (YYYY-MM-DD).",
+            "The end date must not precede the start date." => {
+                "Ngày kết thúc không được trước ngày bắt đầu."
+            }
             "Hide branch sidebar" => "Ẩn danh sách nhánh",
             "Hide origin" => "Ẩn origin",
             "Include origin" => "Hiện origin",
@@ -464,7 +510,7 @@ impl RefGroup {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Sidebar {
     pub visible: bool,
@@ -528,6 +574,44 @@ impl Sidebar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_restores_per_worktree_and_survives_branch_scope_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("workspace.json");
+        let a = directory.path().join("a");
+        let b = directory.path().join("b");
+        let mut state = Workspace::default();
+        state.restore_sidebar(&a, Some("a"));
+        state.remember(a.clone(), Some("a".into()), false, None);
+        state.sidebar.set_width(310, 1200);
+        state.sidebar.visible = false;
+        state.sidebar.toggle(RefGroup::Tags);
+        state.save_sidebar(&a, Some("a"));
+        state.remember(
+            a.clone(),
+            Some("a".into()),
+            true,
+            Some(("branch".into(), "main".into())),
+        );
+        state.restore_sidebar(&b, Some("b"));
+        state.remember(b.clone(), Some("b".into()), false, None);
+        assert_eq!(state.sidebar.width(1200), 190);
+        assert!(state.sidebar.visible);
+        state.sidebar.set_width(240, 1200);
+        state.save_sidebar(&b, Some("b"));
+        state.save(&file).unwrap();
+        let mut state = Workspace::load(&file).unwrap();
+        state.restore_sidebar(&a, Some("a"));
+        assert_eq!(state.sidebar.width(1200), 310);
+        assert!(!state.sidebar.visible);
+        assert!(!state.sidebar.is_open(RefGroup::Tags));
+        state.restore_sidebar(&b, Some("b"));
+        assert_eq!(state.sidebar.width(1200), 240);
+        state.restore_sidebar(&a, Some("replacement"));
+        assert_eq!(state.sidebar.width(1200), 190);
+        assert!(state.sidebar.visible);
+    }
 
     #[test]
     fn language_prefers_english_for_existing_files_and_persists_vietnamese() {

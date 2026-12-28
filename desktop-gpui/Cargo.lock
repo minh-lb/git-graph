@@ -1923,7 +1923,7 @@ checksum = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b"
 
 [[package]]
 name = "git-graph"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "rustix 0.38.44",
@@ -1933,8 +1933,9 @@ dependencies = [
 
 [[package]]
 name = "git-graph-gpui"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
+ "chrono",
  "git-graph",
  "gpui",
  "gpui-kit",
