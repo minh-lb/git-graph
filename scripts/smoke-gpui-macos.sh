@@ -198,6 +198,13 @@ case "commit":
     }
     click("Commit staged changes")
     exit(0)
+case "commit-finished":
+    guard locate("Committed ") != nil,
+          lastRecognized.contains(where: { $0.hasPrefix("Committed ") }) else {
+        print("Native commit did not report completion. Window: \(lastRecognized.joined(separator: " | "))")
+        exit(5)
+    }
+    exit(0)
 case "fetch":
     click("Fetch origin")
     exit(0)
@@ -354,12 +361,37 @@ wait_ref() {
 
 git -C "$repo" add -- fixture.txt
 printf 'Not staged\n' >"$repo/keep.txt"
+# HEAD changes before the post-commit hook returns and the app releases its
+# real index lock. Deliberately hold the hook until the test observes HEAD;
+# never terminate a working Git transaction or remove an existing lock.
+git -C "$repo" config core.hooksPath "$repo/.git/hooks"
+cat >"$repo/.git/hooks/post-commit" <<'HOOK'
+#!/bin/sh
+touch .git/gpui-hook-entered
+remaining=300
+while [ ! -f .git/gpui-hook-release ] && [ "$remaining" -gt 0 ]; do
+    sleep 0.1
+    remaining=$((remaining - 1))
+done
+test -f .git/gpui-hook-release || exit 1
+touch .git/gpui-hook-finished
+HOOK
+chmod +x "$repo/.git/hooks/post-commit"
 start_journey commit
 deadline=$((SECONDS + 20))
-until [[ $(git -C "$repo" log -1 --format=%s) == "Native fixture commit" ]]; do
+until [[ $(git -C "$repo" log -1 --format=%s) == "Native fixture commit" && -f "$repo/.git/gpui-hook-entered" ]]; do
     (( SECONDS < deadline )) && kill -0 "$pid" 2>/dev/null || { cat "$work/app.log" >&2; exit 1; }
     sleep 0.25
 done
+# A visible new HEAD is not a finished commit. Check that the real index is
+# still protected, release the fixture hook, then wait for the app to finish.
+test -f "$repo/.git/index.lock"
+test ! -e "$repo/.git/gpui-hook-finished"
+touch "$repo/.git/gpui-hook-release"
+"$work/check-window" "$pid" "$work/commit-finished.png" commit-finished
+test -f "$repo/.git/gpui-hook-finished"
+test ! -e "$repo/.git/index.lock"
+rm "$repo/.git/hooks/post-commit"
 local_tip=$(git -C "$repo" rev-parse HEAD)
 test "$(git -C "$repo" rev-parse HEAD^)" = "$head"
 test "$(git -C "$repo" diff-tree --no-commit-id --name-only -r HEAD)" = fixture.txt
@@ -387,6 +419,7 @@ test "$(git -C "$repo" rev-parse HEAD)" = "$local_tip"
 test ! -e "$repo/remote.txt"
 stop_app
 
+test ! -e "$repo/.git/index.lock"
 start_journey pull
 wait_ref "$repo" HEAD "$remote_tip"
 cmp "$repo/remote.txt" "$peer/remote.txt"
