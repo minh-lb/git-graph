@@ -1132,10 +1132,18 @@ impl Render for Desktop {
                 )
             }
             CompareMode::PickTarget(index) => {
-                sidebar = sidebar.child(div().text_color(rgb(palette.accent)).child(format!(
-                    "Base: {} · Select another branch",
-                    repo.view.refs[index].name
-                )));
+                sidebar = sidebar.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .text_color(rgb(palette.accent))
+                        .child(format!(
+                            "{}: {}",
+                            self.workspace.locale.text("Base"),
+                            repo.view.refs[index].name
+                        ))
+                        .child(self.workspace.locale.text("Choose target")),
+                );
             }
             _ => {}
         }
@@ -1224,7 +1232,7 @@ impl Render for Desktop {
             sidebar = sidebar.child(
                 button(
                     "manage-branch",
-                    self.workspace.locale.text("Manage selected branch…"),
+                    self.workspace.locale.text("Manage branch…"),
                 )
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.manage_branch_form(index, window, cx)

@@ -355,7 +355,7 @@ PYTHON
     click_text "Find branch/tag"
     xdotool type --clearmodifiers 'origin/ui-remote'
     xdotool key Return
-    click_text "Manage selected branch"
+    click_text "Manage branch"
     click_text "New branch name"
     xdotool type --clearmodifiers 'ui-renamed'
     click_text "Rename branch"
@@ -366,7 +366,7 @@ PYTHON
     click_text "Find branch/tag"
     xdotool type --clearmodifiers 'origin/ui-renamed'
     xdotool key Return
-    click_text "Manage selected branch"
+    click_text "Manage branch"
     click_text "Delete"
     click_text "Confirm branch change"
     check_ref "$origin" refs/heads/ui-renamed absent
@@ -392,7 +392,7 @@ PYTHON
     click_text "Find branch/tag"
     xdotool type --clearmodifiers 'topic'
     xdotool key Return
-    wait_text "Select another branch" >/dev/null || fail "Comparison base was not selected."
+    wait_text "Choose target" >/dev/null || fail "Comparison base was not selected."
     # The ref input keeps focus after selecting a comparison base.
     xdotool key ctrl+a
     xdotool type --clearmodifiers 'ui-local'
